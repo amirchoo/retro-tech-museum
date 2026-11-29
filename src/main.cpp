@@ -29,6 +29,7 @@
 #include "core/mesh_gpu.h"
 #include "core/shader.h"
 #include "core/window.h"
+#include "raster/raster_renderer.h"
 #include "scene/gpu_scene.h"
 #include "scene/scene.h"
 #include "scene/gallery.h"
@@ -47,6 +48,8 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 namespace {
 
 enum class RenderMode { Raster = 0, PathTrace = 1, Split = 2, Cast = 3 };
+
+constexpr double kMotionPreviewHoldSeconds = 0.2;
 
 bool saveScreenshot(const char* path, int w, int h) {
     std::vector<unsigned char> px(static_cast<size_t>(w) * h * 3);
@@ -115,10 +118,12 @@ int main(int argc, char** argv) {
     ImGui_ImplOpenGL3_Init(rtm::kGLSLVersion);
 
     rtm::Shader rasterShader("raster_basic.vert", "raster_basic.frag");
+    rtm::RasterRenderer rasterRenderer;
     rtm::Shader castShader("fullscreen.vert", "debug_cast.frag");
     rtm::PathTracer tracer;
     tracer.setSettings(initialSettings);
-    if (!rasterShader.ok() || !castShader.ok() || !tracer.ok()) return 1;
+    rtm::TracerSettings stationarySettings = tracer.settings();
+    if (!rasterShader.ok() || !rasterRenderer.ok() || !castShader.ok() || !tracer.ok()) return 1;
 
     rtm::Scene scene = testScene ? rtm::makeTracerTestScene() : rtm::makeGallery();
     std::vector<rtm::GpuMesh> gpuMeshes;
@@ -144,10 +149,11 @@ int main(int argc, char** argv) {
     bool f5WasDown = false, fWasDown = false, tWasDown = false;
     bool draggingDivider = false;
     double lastTime = glfwGetTime();
+    double motionPreviewUntil = lastTime;
     int frame = 0;
     bool renderOk = true;
     auto reloadShaders = [&] {
-        rasterShader.reload();
+        rasterRenderer.reloadShaders();
         castShader.reload();
         tracer.reload();
     };
@@ -190,8 +196,11 @@ int main(int argc, char** argv) {
         if (pressed(GLFW_KEY_F, fWasDown)) camera.fly = !camera.fly;
         if (pressed(GLFW_KEY_T, tWasDown)) mode = mode == RenderMode::Raster ? RenderMode::PathTrace : RenderMode::Raster;
 
-        if ((!io.WantCaptureKeyboard || window.cursorCaptured()) && camera.update(h, dt, window.cursorCaptured()))
+        if ((!io.WantCaptureKeyboard || window.cursorCaptured()) && camera.update(h, dt, window.cursorCaptured())) {
+            motionPreviewUntil = now + kMotionPreviewHoldSeconds;
             tracer.reset();
+        }
+        const bool useMotionPreview = now < motionPreviewUntil;
         // TODO(아미르): clamp camera.position against the BVH here (collision).
 
         // ---- UI ----
@@ -218,12 +227,11 @@ int main(int argc, char** argv) {
             ImGui::SliderFloat("FOV", &camera.fovY, 30.0f, 100.0f);
             ImGui::SliderFloat("Exposure", &exposure, 0.1f, 4.0f);
             if (mode == RenderMode::PathTrace || mode == RenderMode::Split) {
-                rtm::TracerSettings settings = tracer.settings();
-                ImGui::SliderFloat("Trace resolution", &settings.resolutionScale, 0.25f, 1.0f, "%.2f");
-                ImGui::SliderInt("Samples / frame", &settings.samplesPerFrame, 1, 16);
-                ImGui::SliderInt("Max bounces", &settings.maxBounces, 1, 16);
-                ImGui::SliderFloat("Indirect clamp (0 off)", &settings.indirectClamp, 0.0f, 20.0f, "%.1f");
-                tracer.setSettings(settings);
+                ImGui::SliderFloat("Trace resolution", &stationarySettings.resolutionScale, 0.25f, 1.0f, "%.2f");
+                ImGui::SliderInt("Samples / frame", &stationarySettings.samplesPerFrame, 1, 16);
+                ImGui::SliderInt("Max bounces", &stationarySettings.maxBounces, 1, 16);
+                ImGui::SliderFloat("Indirect clamp (0 off)", &stationarySettings.indirectClamp, 0.0f, 20.0f, "%.1f");
+                if (useMotionPreview) ImGui::TextUnformatted("Motion preview active");
                 ImGui::Text("%u frames / %u spp (%d x %d)", tracer.frames(), tracer.samples(), tracer.width(), tracer.height());
                 if (ImGui::Button("Reset accumulation")) tracer.reset();
             }
@@ -287,15 +295,23 @@ int main(int argc, char** argv) {
             const glm::mat4 view = camera.view();
             const glm::mat4 proj = camera.projection(static_cast<float>(fbw) / static_cast<float>(fbh));
             if (mode == RenderMode::Raster || mode == RenderMode::Split) {
-                rasterShader.use();
-                rasterShader.set("uView", view);
-                rasterShader.set("uProj", proj);
-                rasterShader.set("uCameraPos", camera.position);
-                rasterShader.set("uExposure", exposure);
-                light.apply(rasterShader);
-                drawRaster(scene, gpuMeshes, rasterShader);
+                rasterRenderer.render(
+                    scene,
+                    gpuMeshes,
+                    view,
+                    proj,
+                    camera.position,
+                    light,
+                    exposure);
             }
             if (mode == RenderMode::PathTrace || mode == RenderMode::Split) {
+                rtm::TracerSettings frameSettings = stationarySettings;
+                if (useMotionPreview) {
+                    frameSettings.resolutionScale = 0.25f;
+                    frameSettings.samplesPerFrame = 1;
+                    frameSettings.maxBounces = std::min(frameSettings.maxBounces, 2);
+                }
+                tracer.setSettings(frameSettings);
                 renderOk = tracer.render(gpuScene, glm::inverse(proj * view), camera.position, light, fbw, fbh);
                 if (!renderOk) break;
                 tracer.display(fbw, fbh, exposure, mode == RenderMode::Split ? divider : 0.0f);
