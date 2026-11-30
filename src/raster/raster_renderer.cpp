@@ -26,6 +26,10 @@ void RasterRenderer::render(const Scene& scene,
 
     shader_.set("uBaseColorMap", 0);
     shader_.set("uMetalRoughMap", 1);
+    shader_.set("uRoughnessMap", 2);
+    shader_.set("uMetallicMap", 3);
+    shader_.set("uNormalMap", 4);
+    shader_.set("uAlphaMask", 5);
 
     light.apply(shader_);
 
@@ -61,7 +65,7 @@ void RasterRenderer::render(const Scene& scene,
                 metalRoughTexture = textures_.load(
                     scene.texturePaths[static_cast<std::size_t>(material.metalRoughTex)],
                     TextureKind::MetalRough);
-                hasMetalRoughTexture = true;
+                hasMetalRoughTexture = metalRoughTexture != textures_.metalRough();
             }
 
             shader_.set("uBaseColor", material.baseColor);
@@ -77,6 +81,18 @@ void RasterRenderer::render(const Scene& scene,
             glActiveTexture(GL_TEXTURE1);
             glBindTexture(GL_TEXTURE_2D, metalRoughTexture);
 
+            const auto bindLinearMap = [&](int index, GLenum unit, const char* hasMap) {
+                const bool valid = index >= 0 && static_cast<size_t>(index) < scene.texturePaths.size();
+                glActiveTexture(unit);
+                const GLuint texture = valid ? textures_.load(scene.texturePaths[index], TextureKind::MetalRough)
+                                             : textures_.metalRough();
+                shader_.set(hasMap, valid && texture != textures_.metalRough() ? 1 : 0);
+                glBindTexture(GL_TEXTURE_2D, texture);
+            };
+            bindLinearMap(material.roughnessTex, GL_TEXTURE2, "uHasRoughnessMap");
+            bindLinearMap(material.metallicTex, GL_TEXTURE3, "uHasMetallicMap");
+            bindLinearMap(material.normalTex, GL_TEXTURE4, "uHasNormalMap");
+            bindLinearMap(material.alphaMaskTex, GL_TEXTURE5, "uHasAlphaMask");
             gpuMesh.drawSubMesh(subMesh);
         }
     }

@@ -33,6 +33,7 @@
 #include "scene/gpu_scene.h"
 #include "scene/scene.h"
 #include "scene/gallery.h"
+#include "geometry/qem.h"
 #include "scene/lights.h"
 #include "tracer/path_tracer.h"
 #include "tracer/test_scene.h"
@@ -130,7 +131,22 @@ int main(int argc, char** argv) {
     gpuMeshes.reserve(scene.meshes.size());
     for (const rtm::Mesh& m : scene.meshes) gpuMeshes.emplace_back(m);
     rtm::GpuScene gpuScene;
-    gpuScene.upload(scene);
+    rtm::Scene traceScene;
+    float traceMeshRatio = 0.25f;
+    auto rebuildTraceScene = [&] {
+        traceScene = scene;
+        if (!testScene && traceMeshRatio < 1.0f) {
+            for (const auto& instance : scene.instances) {
+                if (!instance.exhibit) continue;
+                const auto& mesh = scene.meshes[instance.mesh];
+                if (mesh.name.rfind("placeholder: ", 0) != 0) {
+                    traceScene.meshes[instance.mesh] = rtm::decimate(mesh, traceMeshRatio);
+                }
+            }
+        }
+        gpuScene.upload(traceScene);
+    };
+    rebuildTraceScene();
 
     GLuint emptyVao = 0;  // core profile needs a bound VAO even for attribute-less draws
     glGenVertexArrays(1, &emptyVao);
@@ -139,9 +155,15 @@ int main(int argc, char** argv) {
     camera.position = {0.0f, 1.6f, 6.0f};  // hallway entrance, looking down the hall (-Z)
     rtm::SpotLight light;
     float exposure = 1.0f, divider = 0.5f;
-    std::vector<float> yawDeg(scene.instances.size(), 0.0f);
-    for (size_t i = 0; i < scene.instances.size(); ++i)
-        yawDeg[i] = glm::degrees(glm::eulerAngles(scene.instances[i].transform.rotation).y);
+    std::vector<float> yawDeg;
+    const auto syncExhibitYaw = [&] {
+        yawDeg.resize(scene.instances.size());
+        for (size_t i = 0; i < scene.instances.size(); ++i) {
+            const auto forward = scene.instances[i].transform.rotation * glm::vec3(0, 0, 1);
+            yawDeg[i] = glm::degrees(std::atan2(forward.x, forward.z));
+        }
+    };
+    syncExhibitYaw();
 
     glEnable(GL_DEPTH_TEST);
     GL_CHECK("init");
@@ -243,14 +265,20 @@ int main(int argc, char** argv) {
                 scene = testScene ? rtm::makeTracerTestScene() : rtm::makeGallery();
                 gpuMeshes.clear();
                 for (const rtm::Mesh& mesh : scene.meshes) gpuMeshes.emplace_back(mesh);
-                gpuScene.upload(scene);
-                yawDeg.resize(scene.instances.size());
-                for (size_t i = 0; i < scene.instances.size(); ++i)
-                    yawDeg[i] = glm::degrees(glm::eulerAngles(scene.instances[i].transform.rotation).y);
+                rebuildTraceScene();
+                syncExhibitYaw();
                 camera.position = {0.0f, 1.6f, 6.0f};
                 camera.yaw = -90.0f;
                 camera.pitch = 0.0f;
                 tracer.reset();
+            }
+            if (!testScene && mode != RenderMode::Raster) {
+                ImGui::Text("Tracer triangles: %zu", traceScene.triangleCount());
+                ImGui::SliderFloat("Tracer mesh ratio", &traceMeshRatio, 0.05f, 1.0f, "%.2f");
+                if (ImGui::IsItemDeactivatedAfterEdit()) {
+                    rebuildTraceScene();
+                    tracer.reset();
+                }
             }
             if (ImGui::CollapsingHeader("Exhibits", ImGuiTreeNodeFlags_DefaultOpen)) {
                 bool moved = false;
@@ -258,12 +286,18 @@ int main(int argc, char** argv) {
                     rtm::Instance& inst = scene.instances[i];
                     if (!inst.exhibit) continue;
                     if (ImGui::SliderFloat(inst.name.c_str(), &yawDeg[i], -180.0f, 180.0f, "%.0f deg")) {
+                        const auto& bounds = scene.meshes[inst.mesh].bounds;
+                        const glm::vec3 pivot(bounds.center().x, bounds.min.y, bounds.center().z);
+                        const glm::vec3 scaledPivot = pivot * inst.transform.scale;
+                        const glm::vec3 placedPivot = inst.transform.position + inst.transform.rotation * scaledPivot;
                         inst.transform.rotation = glm::angleAxis(glm::radians(yawDeg[i]), glm::vec3(0, 1, 0));
+                        inst.transform.position = placedPivot - inst.transform.rotation * scaledPivot;
                         moved = true;
                     }
                 }
                 if (moved) {
-                    gpuScene.updateInstances(scene);
+                    traceScene.instances = scene.instances;
+                    gpuScene.updateInstances(traceScene);
                     tracer.reset();
                 }
             }
