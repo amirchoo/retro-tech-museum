@@ -16,6 +16,9 @@
 // Each slot loads its OBJ, with a box fallback for missing or unreadable assets.
 #include <array>
 
+#include <vector>
+
+#include "scene/lights.h"
 #include "scene/scene.h"
 
 namespace rtm {
@@ -39,6 +42,12 @@ constexpr float kHallHeight = 3.5f;
 extern const std::array<ExhibitSlot, 7> kExhibits;
 
 Scene makeGallery();
+
+// One hanging lamp above each exhibit (raster lights). The matching lamp meshes are part of
+// makeGallery(); the spotlight sits at the bulb hidden inside each rusty shade and points at
+// the exhibit. The path tracer does not use these yet (see docs/TRACER_TODO.md).
+constexpr float kLampDrop = 0.80f;  // ceiling -> bulb distance
+std::vector<SpotLight> galleryLamps(float intensity = 25.0f);
 
 // Uniform scale + translation that drops a mesh with object-space `bounds` into `slot`:
 // largest dimension fitted to the slot, bottom centre on the slot position.

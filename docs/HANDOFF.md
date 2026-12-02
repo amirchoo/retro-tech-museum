@@ -6,7 +6,7 @@ Each teammate pastes their own file into their AI assistant from the repo root:
 |---|---|---|
 | 아미르 | — | setup, camera, scene format, GPU layout, BVH (SAH next), collision |
 | 하리스 | [handoff/haris.md](handoff/haris.md) | asset conversion, OBJ/MTL loader, QEM decimation |
-| 하직 | [handoff/hajik.md](handoff/hajik.md) | path tracer: accumulation, materials, refraction, soft shadows, split-screen |
+| 하직 | [handoff/hajik.md](handoff/hajik.md), then **[TRACER_TODO.md](TRACER_TODO.md)** (current tasks) | path tracer: accumulation, materials, refraction, soft shadows, split-screen |
 | 알리 | [handoff/ali.md](handoff/ali.md) | raster PBR, shadow + normal maps, lights, ImGui, report |
 
 ## Shared interfaces (talk before you change them)

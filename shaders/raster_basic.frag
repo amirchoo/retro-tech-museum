@@ -1,7 +1,7 @@
 #version 410 core
 // Raster PBR with optional maps from the exhibit materials.
 #include "pbr.glsl"
-#include "lighting.glsl"
+#include "raster_lights.glsl"
 #include "tonemap.glsl"
 
 in vec3 vWorldPos;
@@ -74,7 +74,6 @@ out vec4 fragColor;
 void main() {
     if (uHasAlphaMask && texture(uAlphaMask, vUV).r < 0.5) discard;
     vec3 n = normalize(vNormal);
-    vec3 L = normalize(uLightPos - vWorldPos);
     vec3 V = normalize(uCameraPos - vWorldPos);
     if (uHasNormalMap && abs(vTangent.w) > 0.5) {
         vec3 t = normalize(vTangent.xyz - n * dot(n, vTangent.xyz));
@@ -93,8 +92,14 @@ void main() {
     }
     if (uHasRoughnessMap) roughness = texture(uRoughnessMap, vUV).r;
     if (uHasMetallicMap) metallic = texture(uMetallicMap, vUV).r;
-    vec3 f = evaluatePbr(baseColor, metallic, roughness, n, V, L);
-    vec3 direct = f * max(dot(n, L), 0.0) * pointLightIrradiance(vWorldPos);
+    vec3 direct = vec3(0.0);
+    for (int i = 0; i < RTM_MAX_RASTER_LIGHTS; ++i) {
+        if (i >= uLightCount) break;
+        vec3 L;
+        vec3 irradiance = spotIrradiance(i, vWorldPos, L);
+        if (max(irradiance.r, max(irradiance.g, irradiance.b)) <= 0.0) continue;
+        direct += evaluatePbr(baseColor, metallic, roughness, n, V, L) * max(dot(n, L), 0.0) * irradiance;
+    }
     vec3 ambient = baseColor * uAmbient;
     if (uHasEnvMap) {
         // Diffuse: SH irradiance from the probe (one bounce of the room's light).

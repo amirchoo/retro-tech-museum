@@ -17,6 +17,7 @@ namespace {
 constexpr int kEnvSize = 256;          // cubemap face size; mips go down to 1x1
 constexpr GLenum kEnvUnit = GL_TEXTURE6;
 constexpr int kEnvUnitIndex = 6;
+constexpr std::size_t kMaxRasterLights = 16;  // = RTM_MAX_RASTER_LIGHTS in raster_lights.glsl
 
 }  // namespace
 
@@ -60,7 +61,7 @@ bool RasterRenderer::reloadShaders() {
 }
 
 void RasterRenderer::captureEnvironment(const Scene& scene, const std::vector<GpuMesh>& meshes,
-                                        const SpotLight& light) {
+                                        const std::vector<SpotLight>& lights) {
     // Probe box = bounds of the architecture (non-exhibit instances), e.g. the hallway shell.
     AABB box;
     for (const Instance& instance : scene.instances) {
@@ -88,7 +89,7 @@ void RasterRenderer::captureEnvironment(const Scene& scene, const std::vector<Gp
     shader_.set("uExposure", 1.0f);
     shader_.set("uOutputLinear", 1);  // HDR radiance, no tonemap
     shader_.set("uHasEnvMap", 0);     // first bounce only: the probe must not sample itself
-    light.apply(shader_);
+    applyLights(lights, nullptr);
 
     glBindFramebuffer(GL_FRAMEBUFFER, envFbo_);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, envDepth_);
@@ -114,7 +115,7 @@ void RasterRenderer::captureEnvironment(const Scene& scene, const std::vector<Gp
     glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
     glActiveTexture(GL_TEXTURE0);
 
-    envLight_ = light;
+    envLights_ = lights;
     envDirty_ = false;
 }
 
@@ -163,12 +164,44 @@ void RasterRenderer::projectEnvironmentToSh() {
     for (glm::vec3& c : envSh_) c *= norm;
 }
 
+void RasterRenderer::applyLights(const std::vector<SpotLight>& lights, const SpotLight* extra) {
+    std::size_t count = 0;
+    auto add = [&](const SpotLight& l) {
+        if (count >= kMaxRasterLights) return;
+        const float inner = std::clamp(l.innerDeg, 0.0f, 89.8f);
+        const float outer = std::clamp(l.outerDeg, inner + 0.1f, 89.9f);
+        const std::string i = "[" + std::to_string(count) + "]";
+        shader_.set(("uLightPos" + i).c_str(), l.position);
+        shader_.set(("uLightDir" + i).c_str(), l.direction());
+        shader_.set(("uLightColor" + i).c_str(), glm::max(l.color, glm::vec3(0)) * std::max(l.intensity, 0.0f));
+        shader_.set(("uCosInner" + i).c_str(), std::cos(glm::radians(inner)));
+        shader_.set(("uCosOuter" + i).c_str(), std::cos(glm::radians(outer)));
+        ++count;
+    };
+    for (const SpotLight& l : lights) add(l);
+    if (extra) add(*extra);
+    shader_.set("uLightCount", static_cast<int>(count));
+    shader_.set("uAmbient", lights.empty() ? 0.0f : std::max(lights.front().ambient, 0.0f));
+}
+
 void RasterRenderer::render(const Scene& scene,
                             const std::vector<GpuMesh>& meshes,
                             const glm::mat4& view,
                             const glm::mat4& projection,
                             const glm::vec3& cameraPosition,
                             const SpotLight& light,
+                            float exposure,
+                            const Instance* only) {
+    render(scene, meshes, view, projection, cameraPosition, std::vector<SpotLight>{light}, nullptr, exposure, only);
+}
+
+void RasterRenderer::render(const Scene& scene,
+                            const std::vector<GpuMesh>& meshes,
+                            const glm::mat4& view,
+                            const glm::mat4& projection,
+                            const glm::vec3& cameraPosition,
+                            const std::vector<SpotLight>& lights,
+                            const SpotLight* flashlight,
                             float exposure,
                             const Instance* only) {
     shader_.use();
@@ -180,7 +213,7 @@ void RasterRenderer::render(const Scene& scene,
     shader_.set("uAlphaMask", 5);
     shader_.set("uEnvMap", kEnvUnitIndex);
 
-    if (!only && (envDirty_ || !(light == envLight_))) captureEnvironment(scene, meshes, light);
+    if (!only && (envDirty_ || lights != envLights_)) captureEnvironment(scene, meshes, lights);
 
     shader_.use();
     shader_.set("uView", view);
@@ -197,7 +230,7 @@ void RasterRenderer::render(const Scene& scene,
         const std::string name = "uEnvSh[" + std::to_string(k) + "]";
         shader_.set(name.c_str(), envSh_[k]);
     }
-    light.apply(shader_);
+    applyLights(lights, flashlight);
 
     glActiveTexture(kEnvUnit);
     glBindTexture(GL_TEXTURE_CUBE_MAP, envCube_);

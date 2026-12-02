@@ -164,6 +164,39 @@ void addPrism(Mesh& mesh, int sides, float y0, float y1, float apothem0, float a
     mesh.submeshes.push_back(top);
 }
 
+// Appends a flat n-gon facing down (-Y) at height y: the visible underside of a lamp bulb.
+void addDiscDown(Mesh& mesh, int sides, float y, float apothem, int material) {
+    const float pi = glm::pi<float>();
+    const float toCorner = 1.0f / std::cos(pi / static_cast<float>(sides));
+    SubMesh sm;
+    sm.firstIndex = static_cast<uint32_t>(mesh.indices.size());
+    sm.material = material;
+    const uint32_t centre = static_cast<uint32_t>(mesh.vertices.size());
+    for (int i = -1; i < sides; ++i) {
+        const float a = 2.0f * pi * static_cast<float>(i) / static_cast<float>(sides) + pi / static_cast<float>(sides);
+        Vertex v;
+        v.position = i < 0 ? glm::vec3(0.0f, y, 0.0f)
+                           : glm::vec3(std::cos(a) * apothem * toCorner, y, std::sin(a) * apothem * toCorner);
+        v.normal = {0.0f, -1.0f, 0.0f};
+        v.uv = glm::vec2(v.position.x, v.position.z);
+        mesh.vertices.push_back(v);
+    }
+    for (int i = 0; i < sides; ++i) {
+        // Corners run +X -> +Z, which is counter-clockwise seen from below.
+        mesh.indices.insert(mesh.indices.end(), {centre, centre + 1 + static_cast<uint32_t>(i),
+                                                 centre + 1 + static_cast<uint32_t>((i + 1) % sides)});
+    }
+    sm.indexCount = static_cast<uint32_t>(mesh.indices.size()) - sm.firstIndex;
+    mesh.submeshes.push_back(sm);
+}
+
+// Where each exhibit's lamp hangs: straight above it, except the tall arcade, whose lamp
+// hangs a little in front so it lights the screen and marquee.
+glm::vec3 lampAnchor(const ExhibitSlot& slot) {
+    const float zOffset = slot.onPedestal ? 0.0f : 0.6f;
+    return {slot.position.x, kHallHeight, slot.position.z + zOffset};
+}
+
 int addMaterial(Scene& s, const char* name, glm::vec3 color, float roughness, float metallic = 0.0f) {
     Material m;
     m.name = name;
@@ -215,6 +248,10 @@ Scene makeGallery() {
     const int lacquerMat  = addTexturedMaterial(s, "pedestal: black lacquer", "flamed_black_veneer");
     const int velvetMat   = addTexturedMaterial(s, "pedestal: red velvet", "velour_velvet");
     const int brassMat    = addMaterial(s, "pedestal: brass trim", {0.91f, 0.74f, 0.42f}, 0.3f, 1.0f);
+    const int rustMat     = addTexturedMaterial(s, "lamp: rusty metal", "rusty_metal_04");
+    s.materials[rustMat].metallicTex = addTexture(s, "textures/rusty_metal_04/rusty_metal_04_metal_1k.jpg");
+    const int bulbMat     = addMaterial(s, "lamp: bulb", glm::vec3(1.0f), 0.2f);
+    s.materials[bulbMat].emission = {9.0f, 6.5f, 3.6f};  // warm tungsten glow, seen from below
     const int bodyMat     = addMaterial(s, "placeholder body", {0.12f, 0.35f, 0.40f}, 0.4f);
     const int frontMat    = addMaterial(s, "placeholder front", {0.80f, 0.45f, 0.15f}, 0.3f, 1.0f);
 
@@ -240,6 +277,27 @@ Scene makeGallery() {
     addPrism(ped, 8, top - 0.12f,  top - 0.09f,  cap - 0.03f, cap - 0.03f, brassMat,   1.0f,        brassMat,   1.0f);
     addPrism(ped, 8, top - 0.09f,  top,          cap,         cap,         lacquerMat, kVeneerTile, velvetMat,  kVelvetTile);
     const int pedMesh = addMesh(s, std::move(ped));
+
+    // One shared hanging-lamp mesh, origin at the ceiling mount, hanging down -Y:
+    // ceiling canopy -> thin rod -> neck -> rusty cone shade with a rolled rim. The emissive
+    // bulb sits up inside the shade, so from the side you only see metal and from below the glow.
+    constexpr float kRustTile = 0.5f;
+    Mesh lamp;
+    lamp.name = "hanging lamp";
+    const float bulbY = -kLampDrop;
+    addPrism(lamp, 8,  -0.03f, 0.00f,  0.060f, 0.060f, rustMat, kRustTile, rustMat, kRustTile);  // canopy
+    addPrism(lamp, 8,  -0.60f, -0.03f, 0.008f, 0.008f, rustMat, kRustTile, rustMat, kRustTile);  // rod
+    addPrism(lamp, 12, -0.68f, -0.60f, 0.035f, 0.030f, rustMat, kRustTile, rustMat, kRustTile);  // neck
+    addPrism(lamp, 16, -0.90f, -0.68f, 0.200f, 0.050f, rustMat, kRustTile, rustMat, kRustTile);  // shade
+    addPrism(lamp, 16, -0.92f, -0.90f, 0.206f, 0.206f, rustMat, kRustTile, rustMat, kRustTile);  // rim
+    addPrism(lamp, 12, bulbY,  -0.70f, 0.040f, 0.030f, bulbMat, 1.0f,      bulbMat, 1.0f);       // bulb
+    addDiscDown(lamp, 12, bulbY, 0.040f, bulbMat);
+    const int lampMesh = addMesh(s, std::move(lamp));
+    for (const ExhibitSlot& slot : kExhibits) {
+        Instance l{std::string("lamp: ") + slot.name, lampMesh, {}, false};
+        l.transform.position = lampAnchor(slot);
+        s.instances.push_back(l);
+    }
 
     for (const ExhibitSlot& slot : kExhibits) {
         if (slot.onPedestal) {
@@ -270,6 +328,24 @@ Scene makeGallery() {
         s.instances.push_back(ex);
     }
     return s;
+}
+
+std::vector<SpotLight> galleryLamps(float intensity) {
+    std::vector<SpotLight> lamps;
+    for (const ExhibitSlot& slot : kExhibits) {
+        SpotLight l;
+        l.position = lampAnchor(slot) - glm::vec3(0.0f, kLampDrop + 0.01f, 0.0f);  // just under the bulb
+        // Aim at the middle of the exhibit (pedestal top + half its height).
+        l.target = slot.position + glm::vec3(0.0f, 0.5f * slot.size.y, 0.0f);
+        l.color = {1.0f, 0.86f, 0.66f};  // warm tungsten
+        l.intensity = intensity;
+        l.innerDeg = 20.0f;
+        l.outerDeg = 42.0f;
+        l.radius = 0.04f;
+        l.ambient = 0.03f;
+        lamps.push_back(l);
+    }
+    return lamps;
 }
 
 Transform fitToSlot(const AABB& b, const ExhibitSlot& slot) {

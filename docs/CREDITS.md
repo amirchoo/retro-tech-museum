@@ -20,6 +20,7 @@ The models were converted to triangulated OBJ/MTL in Blender 4.5 with Y up and â
 | Hallway walls | Wooden Panels | Dimitrios Savva | CC0 | https://polyhaven.com/a/wooden_panels | ok |
 | Hallway ceiling | Wood Planks | Amal Kumar | CC0 | https://polyhaven.com/a/wood_planks | ok |
 | Pedestal body | Flamed Black Veneer | Jenelle van Heerden | CC0 | https://polyhaven.com/a/flamed_black_veneer | ok |
+| Hanging lamps | Rusty Metal 04 | Amal Kumar | CC0 | https://polyhaven.com/a/rusty_metal_04 | ok |
 | Pedestal top | Velour Velvet | colormass (photo), Rico Cilliers (processing) | CC0 | https://polyhaven.com/a/velour_velvet | ok |
 
-1K JPG diffuse, roughness and OpenGL normal maps, stored in `assets/textures/<id>/`. They tile at the scanned real-world size (3.4 m parquet, 2.1 m panels, 1.5 m ceiling planks, 1 m veneer, 0.28 m velvet).
+1K JPG diffuse, roughness and OpenGL normal maps, stored in `assets/textures/<id>/`. They tile at the scanned real-world size (3.4 m parquet, 2.1 m panels, 1.5 m ceiling planks, 1 m veneer, 0.28 m velvet, 0.5 m rust).

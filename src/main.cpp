@@ -2,7 +2,7 @@
 //
 // Controls:  click the view to capture the mouse, Tab/Esc to release it
 //            WASD move, Shift sprint, F fly mode (Space/Ctrl up/down)
-//            T toggle raster / path tracing, F5 reload shaders
+//            T toggle raster / path tracing, L flashlight, F5 reload shaders
 //
 // Flags:     --smoke-test <out.png>   render a few frames, save a screenshot, exit (0 = OK)
 //            --mode raster|cast|trace|split   start in this render mode
@@ -195,7 +195,25 @@ int main(int argc, char** argv) {
 
     rtm::Camera camera;
     camera.position = {0.0f, 1.6f, 6.0f};  // hallway entrance, looking down the hall (-Z)
-    rtm::SpotLight light;
+    rtm::SpotLight light;  // path tracer + test scene light (raster gallery uses the lamps below)
+    // Raster gallery lighting: one hanging lamp per exhibit + a flashlight on the camera.
+    float lampIntensity = 25.0f;
+    bool flashlightOn = true;
+    float flashlightIntensity = 6.0f;
+    const auto rasterLights = [&] {
+        return testScene ? std::vector<rtm::SpotLight>{light} : rtm::galleryLamps(lampIntensity);
+    };
+    const auto flashlight = [&] {
+        rtm::SpotLight f;
+        // Held slightly right of and below the eye, pointing where the camera looks.
+        f.position = camera.position + 0.15f * camera.right() - glm::vec3(0.0f, 0.15f, 0.0f);
+        f.target = f.position + camera.forward();
+        f.color = {0.95f, 0.97f, 1.0f};
+        f.intensity = flashlightIntensity;
+        f.innerDeg = 10.0f;
+        f.outerDeg = 20.0f;
+        return f;
+    };
     rtm::ExhibitInspection inspection;
     InspectionBackdrop backdrop;
     rtm::Shader backdropShader("fullscreen.vert", "inspect_backdrop.frag");
@@ -221,7 +239,7 @@ int main(int argc, char** argv) {
     glEnable(GL_DEPTH_TEST);
     GL_CHECK("init");
 
-    bool f5WasDown = false, fWasDown = false, tWasDown = false;
+    bool f5WasDown = false, fWasDown = false, tWasDown = false, lWasDown = false;
     bool draggingDivider = false;
     double lastTime = glfwGetTime();
     double motionPreviewUntil = lastTime;
@@ -306,6 +324,7 @@ int main(int argc, char** argv) {
         const RenderMode previousMode = mode;
         if (pressed(GLFW_KEY_F5, f5WasDown)) reloadShaders();
         if (pressed(GLFW_KEY_F, fWasDown) && inspection.selected < 0) camera.fly = !camera.fly;
+        if (pressed(GLFW_KEY_L, lWasDown) && inspection.selected < 0) flashlightOn = !flashlightOn;
         if (pressed(GLFW_KEY_T, tWasDown) && inspection.selected < 0)
             mode = mode == RenderMode::Raster ? RenderMode::PathTrace : RenderMode::Raster;
 
@@ -418,6 +437,12 @@ int main(int argc, char** argv) {
                     tracer.reset();
                 }
             }
+            if (!testScene && ImGui::CollapsingHeader("Lamps (raster)", ImGuiTreeNodeFlags_DefaultOpen)) {
+                ImGui::SliderFloat("Lamp intensity", &lampIntensity, 0.0f, 80.0f);
+                ImGui::Checkbox("Flashlight (L)", &flashlightOn);
+                ImGui::SliderFloat("Flashlight intensity", &flashlightIntensity, 0.0f, 30.0f);
+                ImGui::TextDisabled("Path tracer still uses the Spotlight below");
+            }
             if (ImGui::CollapsingHeader("Spotlight")) {
                 ImGui::DragFloat3("Position", &light.position.x, 0.05f);
                 ImGui::DragFloat3("Target", &light.target.x, 0.05f);
@@ -451,7 +476,7 @@ int main(int argc, char** argv) {
                     if (backdrop.ready) {
                         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
                         rasterRenderer.render(scene, gpuMeshes, camera.view(), camera.projection(aspect),
-                                              camera.position, light, exposure);
+                                              camera.position, rasterLights(), nullptr, exposure);
                     }
                     glBindFramebuffer(GL_FRAMEBUFFER, 0);
                     glViewport(0, 0, fbw, fbh);
@@ -485,13 +510,15 @@ int main(int argc, char** argv) {
             const glm::mat4 view = camera.view();
             const glm::mat4 proj = camera.projection(static_cast<float>(fbw) / static_cast<float>(fbh));
             if (mode == RenderMode::Raster || mode == RenderMode::Split) {
+                const rtm::SpotLight flashlightLight = flashlight();
                 rasterRenderer.render(
                     scene,
                     gpuMeshes,
                     view,
                     proj,
                     camera.position,
-                    light,
+                    rasterLights(),
+                    flashlightOn && !testScene ? &flashlightLight : nullptr,
                     exposure);
             }
             if (mode == RenderMode::PathTrace || mode == RenderMode::Split) {
