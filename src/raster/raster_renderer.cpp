@@ -169,7 +169,8 @@ void RasterRenderer::render(const Scene& scene,
                             const glm::mat4& projection,
                             const glm::vec3& cameraPosition,
                             const SpotLight& light,
-                            float exposure) {
+                            float exposure,
+                            const Instance* only) {
     shader_.use();
     shader_.set("uBaseColorMap", 0);
     shader_.set("uMetalRoughMap", 1);
@@ -179,7 +180,7 @@ void RasterRenderer::render(const Scene& scene,
     shader_.set("uAlphaMask", 5);
     shader_.set("uEnvMap", kEnvUnitIndex);
 
-    if (envDirty_ || !(light == envLight_)) captureEnvironment(scene, meshes, light);
+    if (!only && (envDirty_ || !(light == envLight_))) captureEnvironment(scene, meshes, light);
 
     shader_.use();
     shader_.set("uView", view);
@@ -187,7 +188,7 @@ void RasterRenderer::render(const Scene& scene,
     shader_.set("uCameraPos", cameraPosition);
     shader_.set("uExposure", exposure);
     shader_.set("uOutputLinear", 0);
-    shader_.set("uHasEnvMap", 1);
+    shader_.set("uHasEnvMap", only ? 0 : 1);
     shader_.set("uEnvProbePos", envProbePos_);
     shader_.set("uEnvBoxMin", envBoxMin_);
     shader_.set("uEnvBoxMax", envBoxMax_);
@@ -201,7 +202,7 @@ void RasterRenderer::render(const Scene& scene,
     glActiveTexture(kEnvUnit);
     glBindTexture(GL_TEXTURE_CUBE_MAP, envCube_);
 
-    drawScene(scene, meshes);
+    drawScene(scene, meshes, only);
 
     glActiveTexture(kEnvUnit);
     glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
@@ -209,8 +210,10 @@ void RasterRenderer::render(const Scene& scene,
     glBindTexture(GL_TEXTURE_2D, 0);
 }
 
-void RasterRenderer::drawScene(const Scene& scene, const std::vector<GpuMesh>& meshes) {
+void RasterRenderer::drawScene(const Scene& scene, const std::vector<GpuMesh>& meshes,
+                               const Instance* only) {
     for (const Instance& instance : scene.instances) {
+        if (only && &instance != only) continue;
         const glm::mat4 model = instance.transform.matrix();
 
         shader_.set("uModel", model);

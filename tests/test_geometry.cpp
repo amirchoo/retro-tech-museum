@@ -1,6 +1,7 @@
 #include "test.h"
 #include "geometry/obj_loader.h"
 #include "geometry/qem.h"
+#include "scene/exhibit_interaction.h"
 
 #include <algorithm>
 #include <array>
@@ -98,4 +99,34 @@ TEST(qem_reduces_sphere_and_preserves_closed_surface) {
         }
     }
     for (const auto& edge : edgeUses) CHECK(edge.second == 2);
+}
+
+TEST(exhibit_picking_respects_visibility_and_scale) {
+    Scene scene;
+    Mesh triangle;
+    triangle.vertices.resize(3);
+    triangle.vertices[0].position = {-1, -1, 0};
+    triangle.vertices[1].position = {1, -1, 0};
+    triangle.vertices[2].position = {0, 1, 0};
+    triangle.indices = {0, 1, 2};
+    triangle.computeBounds();
+    scene.meshes.push_back(triangle);
+
+    Instance near{"Near exhibit", 0, {}, true};
+    near.transform.position.z = -3.0f;
+    near.transform.scale = {2.0f, 0.5f, 0.25f};
+    Instance far{"Far exhibit", 0, {}, true};
+    far.transform.position.z = -5.0f;
+    scene.instances = {far, near};
+    CHECK(pickExhibit(scene, {0, 0, 0}, {0, 0, -1}) == 1);
+    CHECK(pickExhibit(scene, {0, 0, 0}, {0, 1, 0}) == -1);
+    scene.instances[1].exhibit = false;
+    CHECK(pickExhibit(scene, {0, 0, 0}, {0, 0, -1}) == -1);
+
+    ExhibitInspection inspection;
+    inspection.open(scene, 0, true);
+    inspection.setAngle(0.0f, 0.0f);
+    CHECK(inspection.eye(1.0f).z < inspection.center.z);
+    CHECK(glm::distance(inspection.eye(0.5f), inspection.center) >
+          glm::distance(inspection.eye(1.0f), inspection.center));
 }

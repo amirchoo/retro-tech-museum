@@ -33,6 +33,7 @@
 #include "scene/gpu_scene.h"
 #include "scene/scene.h"
 #include "scene/gallery.h"
+#include "scene/exhibit_interaction.h"
 #include "geometry/qem.h"
 #include "scene/lights.h"
 #include "tracer/path_tracer.h"
@@ -51,6 +52,47 @@ namespace {
 enum class RenderMode { Raster = 0, PathTrace = 1, Split = 2, Cast = 3 };
 
 constexpr double kMotionPreviewHoldSeconds = 0.2;
+
+struct InspectionBackdrop {
+    GLuint framebuffer = 0, texture = 0, depth = 0;
+    int sourceWidth = 0, sourceHeight = 0;
+    bool ready = false;
+
+    ~InspectionBackdrop() {
+        glDeleteFramebuffers(1, &framebuffer);
+        glDeleteTextures(1, &texture);
+        glDeleteRenderbuffers(1, &depth);
+    }
+
+    bool begin(int width, int height) {
+        if (!framebuffer) {
+            glGenFramebuffers(1, &framebuffer);
+            glGenTextures(1, &texture);
+            glGenRenderbuffers(1, &depth);
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+        const int w = std::max(1, width / 4);
+        const int h = std::max(1, height / 4);
+        if (sourceWidth != width || sourceHeight != height) {
+            sourceWidth = width;
+            sourceHeight = height;
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, texture);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+            glBindRenderbuffer(GL_RENDERBUFFER, depth);
+            glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
+            glBindRenderbuffer(GL_RENDERBUFFER, 0);
+        }
+        glViewport(0, 0, w, h);
+        return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    }
+};
 
 bool saveScreenshot(const char* path, int w, int h) {
     std::vector<unsigned char> px(static_cast<size_t>(w) * h * 3);
@@ -154,6 +196,17 @@ int main(int argc, char** argv) {
     rtm::Camera camera;
     camera.position = {0.0f, 1.6f, 6.0f};  // hallway entrance, looking down the hall (-Z)
     rtm::SpotLight light;
+    rtm::ExhibitInspection inspection;
+    InspectionBackdrop backdrop;
+    rtm::Shader backdropShader("fullscreen.vert", "inspect_backdrop.frag");
+    bool orbitDragging = false;
+    const auto inspectExhibit = [&](int index) {
+        const auto& mesh = scene.meshes[scene.instances[index].mesh];
+        inspection.open(scene, index, !testScene && mesh.name.rfind("placeholder: ", 0) != 0);
+        backdrop.ready = false;
+        window.setCursorCaptured(false);
+        tracer.reset();
+    };
     float exposure = 1.0f, divider = 0.5f;
     std::vector<float> yawDeg;
     const auto syncExhibitYaw = [&] {
@@ -176,6 +229,8 @@ int main(int argc, char** argv) {
     bool renderOk = true;
     auto reloadShaders = [&] {
         rasterRenderer.reloadShaders();
+        backdropShader.reload();
+        backdrop.ready = false;
         castShader.reload();
         tracer.reload();
     };
@@ -193,18 +248,53 @@ int main(int argc, char** argv) {
         // ---- input ----
         GLFWwindow* h = window.handle();
         ImGuiIO& io = ImGui::GetIO();
-        const bool overDivider = mode == RenderMode::Split && !noUi &&
+        const bool leftClick = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+        const bool leftDown = ImGui::IsMouseDown(ImGuiMouseButton_Left);
+        const bool escapePressed = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+        const bool closeInspection = inspection.selected >= 0 && escapePressed;
+        if (closeInspection) inspection.selected = -1;
+
+        const bool overDivider = inspection.selected < 0 && mode == RenderMode::Split && !noUi &&
             std::abs(io.MousePos.x - divider * io.DisplaySize.x) < 12.0f;
         if (!window.cursorCaptured() && !io.WantCaptureMouse && overDivider && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
             draggingDivider = true;
         if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) || mode != RenderMode::Split) draggingDivider = false;
         if (draggingDivider && io.DisplaySize.x > 0)
             divider = std::clamp(io.MousePos.x / io.DisplaySize.x, 0.0f, 1.0f);
-        if (!window.cursorCaptured() && !io.WantCaptureMouse && !overDivider && !draggingDivider &&
-            glfwGetMouseButton(h, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS)
-            window.setCursorCaptured(true);
+        if (inspection.selected >= 0) {
+            if (leftClick) orbitDragging = !io.WantCaptureMouse;
+            if (!leftDown) orbitDragging = false;
+            if (orbitDragging && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
+                inspection.yaw += io.MouseDelta.x * 0.35f;
+                inspection.pitch = std::clamp(inspection.pitch + io.MouseDelta.y * 0.35f, -85.0f, 85.0f);
+                inspection.autoSpin = false;
+            }
+            if (!io.WantCaptureMouse && io.MouseWheel != 0.0f) {
+                inspection.zoom = std::clamp(inspection.zoom * std::pow(0.85f, io.MouseWheel), 0.60f, 2.5f);
+            }
+            if (inspection.autoSpin) inspection.yaw = std::remainder(
+                inspection.yaw + 35.0f * std::min(dt, 0.1f), 360.0f);
+        } else {
+            orbitDragging = false;
+            const bool captured = window.cursorCaptured();
+            if (!closeInspection && leftClick && !overDivider && !draggingDivider &&
+                (captured || !io.WantCaptureMouse) && io.DisplaySize.x > 0 && io.DisplaySize.y > 0) {
+                glm::vec3 direction = camera.forward();
+                if (!captured) {
+                    const float aspect = io.DisplaySize.x / io.DisplaySize.y;
+                    const auto inverse = glm::inverse(camera.projection(aspect) * camera.view());
+                    const glm::vec4 point = inverse * glm::vec4(
+                        2 * io.MousePos.x / io.DisplaySize.x - 1,
+                        1 - 2 * io.MousePos.y / io.DisplaySize.y, -1, 1);
+                    direction = glm::normalize(glm::vec3(point) / point.w - camera.position);
+                }
+                const int picked = rtm::pickExhibit(scene, camera.position, direction);
+                if (picked >= 0) inspectExhibit(picked);
+                else if (!captured) window.setCursorCaptured(true);
+            }
+        }
         if (window.cursorCaptured() &&
-            (glfwGetKey(h, GLFW_KEY_TAB) == GLFW_PRESS || glfwGetKey(h, GLFW_KEY_ESCAPE) == GLFW_PRESS))
+            (ImGui::IsKeyPressed(ImGuiKey_Tab, false) || escapePressed))
             window.setCursorCaptured(false);
 
         auto pressed = [&](int key, bool& wasDown) {
@@ -215,10 +305,12 @@ int main(int argc, char** argv) {
         };
         const RenderMode previousMode = mode;
         if (pressed(GLFW_KEY_F5, f5WasDown)) reloadShaders();
-        if (pressed(GLFW_KEY_F, fWasDown)) camera.fly = !camera.fly;
-        if (pressed(GLFW_KEY_T, tWasDown)) mode = mode == RenderMode::Raster ? RenderMode::PathTrace : RenderMode::Raster;
+        if (pressed(GLFW_KEY_F, fWasDown) && inspection.selected < 0) camera.fly = !camera.fly;
+        if (pressed(GLFW_KEY_T, tWasDown) && inspection.selected < 0)
+            mode = mode == RenderMode::Raster ? RenderMode::PathTrace : RenderMode::Raster;
 
-        if ((!io.WantCaptureKeyboard || window.cursorCaptured()) && camera.update(h, dt, window.cursorCaptured())) {
+        if (inspection.selected < 0 && !closeInspection &&
+            (!io.WantCaptureKeyboard || window.cursorCaptured()) && camera.update(h, dt, window.cursorCaptured())) {
             motionPreviewUntil = now + kMotionPreviewHoldSeconds;
             tracer.reset();
         }
@@ -226,7 +318,26 @@ int main(int argc, char** argv) {
         // TODO(아미르): clamp camera.position against the BVH here (collision).
 
         // ---- UI ----
-        if (!noUi) {
+        if (!noUi && inspection.selected >= 0) {
+            ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
+            ImGui::Begin("Inspect exhibit", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+            ImGui::TextUnformatted(scene.instances[inspection.selected].name.c_str());
+            ImGui::TextDisabled("Drag to orbit | Scroll to zoom");
+            if (ImGui::Button("Front")) inspection.setAngle(0.0f, 0.0f);
+            ImGui::SameLine();
+            if (ImGui::Button("Left")) inspection.setAngle(-90.0f, 0.0f);
+            ImGui::SameLine();
+            if (ImGui::Button("Right")) inspection.setAngle(90.0f, 0.0f);
+            ImGui::SameLine();
+            if (ImGui::Button("Back")) inspection.setAngle(180.0f, 0.0f);
+            ImGui::SameLine();
+            if (ImGui::Button("Top")) inspection.setAngle(0.0f, 89.9f);
+            ImGui::Checkbox("Auto-spin", &inspection.autoSpin);
+            if (ImGui::Button("Reset view")) inspection.reset();
+            ImGui::SameLine();
+            if (ImGui::Button("Back to gallery (Esc)")) inspection.selected = -1;
+            ImGui::End();
+        } else if (!noUi) {
             ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
             ImGui::SetNextWindowSizeConstraints(ImVec2(300, 0), ImVec2(520, std::max(100.0f, io.DisplaySize.y - 20)));
             ImGui::Begin("Museum", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
@@ -286,6 +397,10 @@ int main(int argc, char** argv) {
                 for (size_t i = 0; i < scene.instances.size(); ++i) {
                     rtm::Instance& inst = scene.instances[i];
                     if (!inst.exhibit) continue;
+                    ImGui::PushID(static_cast<int>(i));
+                    if (ImGui::SmallButton("Inspect")) inspectExhibit(static_cast<int>(i));
+                    ImGui::PopID();
+                    ImGui::SameLine();
                     if (ImGui::SliderFloat(inst.name.c_str(), &yawDeg[i], -180.0f, 180.0f, "%.0f deg")) {
                         const auto& bounds = scene.meshes[inst.mesh].bounds;
                         const glm::vec3 pivot(bounds.center().x, bounds.min.y, bounds.center().z);
@@ -315,7 +430,8 @@ int main(int argc, char** argv) {
                 ImGui::SliderFloat("Ambient", &light.ambient, 0.0f, 0.5f);
             }
             if (ImGui::Button("Reload shaders (F5)")) reloadShaders();
-            ImGui::TextDisabled("Click view to look, Tab/Esc to release");
+            ImGui::TextDisabled("Click an exhibit to inspect");
+            ImGui::TextDisabled("Click empty space to look | Tab/Esc to release");
             ImGui::End();
         }
         if (mode != previousMode) tracer.reset();
@@ -327,7 +443,45 @@ int main(int argc, char** argv) {
         glClearColor(0.05f, 0.05f, 0.06f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-        if (fbw > 0 && fbh > 0) {
+        if (fbw > 0 && fbh > 0 && inspection.selected >= 0) {
+            const float aspect = static_cast<float>(fbw) / fbh;
+            if (backdropShader.ok()) {
+                if (!backdrop.ready || backdrop.sourceWidth != fbw || backdrop.sourceHeight != fbh) {
+                    backdrop.ready = backdrop.begin(fbw, fbh);
+                    if (backdrop.ready) {
+                        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+                        rasterRenderer.render(scene, gpuMeshes, camera.view(), camera.projection(aspect),
+                                              camera.position, light, exposure);
+                    }
+                    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+                    glViewport(0, 0, fbw, fbh);
+                }
+                if (backdrop.ready) {
+                    glDisable(GL_DEPTH_TEST);
+                    backdropShader.use();
+                    backdropShader.set("uGallery", 0);
+                    glActiveTexture(GL_TEXTURE0);
+                    glBindTexture(GL_TEXTURE_2D, backdrop.texture);
+                    glBindVertexArray(emptyVao);
+                    glDrawArrays(GL_TRIANGLES, 0, 3);
+                    glBindVertexArray(0);
+                    glEnable(GL_DEPTH_TEST);
+                }
+            }
+            const auto eye = inspection.eye(aspect);
+            const glm::vec3 up(0, 1, 0);
+            const glm::vec3 right = glm::normalize(glm::cross(inspection.center - eye, up));
+            rtm::SpotLight studio;
+            studio.target = inspection.center;
+            studio.position = eye + inspection.radius * (up + right);
+            studio.color = glm::vec3(1.0f);
+            studio.intensity = 2.5f * glm::dot(studio.position - studio.target, studio.position - studio.target);
+            studio.ambient = 0.35f;
+            rasterRenderer.render(scene, gpuMeshes, glm::lookAt(eye, inspection.center, up),
+                glm::perspective(glm::radians(38.0f), aspect, 0.05f * inspection.radius,
+                                 glm::length(eye - inspection.center) + 3.0f * inspection.radius),
+                eye, studio, exposure, &scene.instances[inspection.selected]);
+        } else if (fbw > 0 && fbh > 0) {
             const glm::mat4 view = camera.view();
             const glm::mat4 proj = camera.projection(static_cast<float>(fbw) / static_cast<float>(fbh));
             if (mode == RenderMode::Raster || mode == RenderMode::Split) {
@@ -373,6 +527,12 @@ int main(int argc, char** argv) {
             }
         } else tracer.reset();
 
+        if (!noUi && inspection.selected < 0 && window.cursorCaptured()) {
+            const ImVec2 center(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
+            auto* overlay = ImGui::GetForegroundDrawList();
+            overlay->AddCircleFilled(center, 4.0f, IM_COL32(0, 0, 0, 190));
+            overlay->AddCircleFilled(center, 2.0f, IM_COL32(255, 255, 255, 230));
+        }
         ImGui::Render();
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
         GL_CHECK("frame");

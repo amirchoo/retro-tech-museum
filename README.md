@@ -46,7 +46,10 @@ museum --smoke-test out.png             # renders 30 frames, saves a screenshot,
 
 | Input | Action |
 |---|---|
-| Click view | capture mouse (look around) |
+| Click an exhibit | inspect it (aim with the crosshair while looking around) |
+| Click empty space | capture mouse (look around) |
+| Inspect mode | drag to orbit, scroll to zoom, or use the angle presets and auto-spin |
+| Esc in inspect mode | return to the gallery |
 | Tab / Esc | release mouse (use ImGui) |
 | WASD, Shift | move, sprint |
 | F | toggle fly mode (Space / Ctrl = up / down) |

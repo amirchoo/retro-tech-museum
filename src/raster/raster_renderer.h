@@ -34,7 +34,8 @@ public:
                 const glm::mat4& projection,
                 const glm::vec3& cameraPosition,
                 const SpotLight& light,
-                float exposure);
+                float exposure,
+                const Instance* only = nullptr);
 
     std::size_t loadedTextureCount() const {
         return textures_.loadedCount();
@@ -44,7 +45,8 @@ private:
     // Renders the scene from the centre of its bounds into envCube_ (linear HDR, mipmapped).
     void captureEnvironment(const Scene& scene, const std::vector<GpuMesh>& meshes, const SpotLight& light);
     void projectEnvironmentToSh();
-    void drawScene(const Scene& scene, const std::vector<GpuMesh>& meshes);
+    void drawScene(const Scene& scene, const std::vector<GpuMesh>& meshes,
+                   const Instance* only = nullptr);
 
     Shader shader_;
     TextureCache textures_;
