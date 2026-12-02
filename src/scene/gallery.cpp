@@ -1,4 +1,5 @@
 #include "scene/gallery.h"
+#include "geometry/obj_loader.h"
 
 #include <algorithm>
 #include <string>
@@ -17,12 +18,12 @@ constexpr float kRightYaw = -90.0f;
 
 // Sizes are rough real-world dimensions; fitToSlot() scales the real model to the largest one.
 const std::array<ExhibitSlot, 7> kExhibits = {{
-    {"Film camera",    "models/camera/camera.obj",         {0.16f, 0.10f, 0.10f}, {-kRowX, kPedestalHeight,  3.0f}, kLeftYaw,  true},
-    {"Telephone",      "models/telephone/telephone.obj",   {0.28f, 0.48f, 0.16f}, {-kRowX, kPedestalHeight,  0.0f}, kLeftYaw,  true},
+    {"Film camera",    "models/camera/camera.obj",         {0.22f, 0.08f, 0.26f}, {-kRowX, kPedestalHeight,  3.0f}, kLeftYaw,  true},
+    {"Telephone wall clock", "models/telephone/telephone.obj",   {0.28f, 0.48f, 0.16f}, {-kRowX, kPedestalHeight,  0.0f}, kLeftYaw,  true},
     {"CRT television", "models/television/television.obj", {0.50f, 0.40f, 0.45f}, {-kRowX, kPedestalHeight, -3.0f}, kLeftYaw,  true},
     {"Typewriter",     "models/typewriter/typewriter.obj", {0.45f, 0.22f, 0.40f}, { kRowX, kPedestalHeight,  3.0f}, kRightYaw, true},
     {"Boombox",        "models/boombox/boombox.obj",       {0.60f, 0.32f, 0.16f}, { kRowX, kPedestalHeight,  0.0f}, kRightYaw, true},
-    {"Tube radio",     "models/radio/radio.obj",           {0.50f, 0.35f, 0.26f}, { kRowX, kPedestalHeight, -3.0f}, kRightYaw, true},
+    {"Vintage radio transceiver", "models/radio/radio.obj",           {0.50f, 0.35f, 0.26f}, { kRowX, kPedestalHeight, -3.0f}, kRightYaw, true},
     {"Arcade cabinet", "models/arcade/arcade.obj",         {0.70f, 1.80f, 0.85f}, { 0.0f,  0.0f,           -6.2f}, 0.0f,      false},
 }};
 
@@ -111,8 +112,16 @@ Scene makeGallery() {
             p.transform.position = {slot.position.x, 0.0f, slot.position.z};
             s.instances.push_back(p);
         }
+        const int model = loadObj(s, slot.objPath);
+        if (model >= 0) {
+            // Exported assets face -Z. Slot yaw is defined for a +Z-facing mesh.
+            ExhibitSlot oriented = slot;
+            oriented.yawDeg += 180.0f;
+            s.instances.push_back({slot.name, model, fitToSlot(s.meshes[model].bounds, oriented), true});
+            continue;
+        }
+
         // Placeholder: box of the slot's size, orange +Z face = the object's front.
-        // TODO(하리스): replace with the loaded OBJ + fitToSlot(mesh.bounds, slot).
         Mesh box;
         box.name = std::string("placeholder: ") + slot.name;
         const glm::vec3 e = slot.size * 0.5f;

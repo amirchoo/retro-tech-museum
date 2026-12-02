@@ -51,6 +51,9 @@ struct Material {
     int32_t baseColorTex = -1;     // index into Scene::texturePaths, -1 = none
     int32_t normalTex = -1;
     int32_t metalRoughTex = -1;    // glTF packing: G = roughness, B = metallic
+    int32_t roughnessTex = -1;    // OBJ map_Pr, grayscale
+    int32_t metallicTex = -1;     // OBJ map_Pm, grayscale
+    int32_t alphaMaskTex = -1;    // OBJ map_d, grayscale opacity
 };
 
 // A contiguous index range drawn with one material.

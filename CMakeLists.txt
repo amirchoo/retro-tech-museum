@@ -112,7 +112,7 @@ endif()
 # Tests (CPU only, no GPU/window needed -> run in CI):  ctest --preset <mac|windows>
 # ---------------------------------------------------------------------------
 enable_testing()
-add_executable(rtm_tests tests/test_main.cpp tests/test_gpu_layout.cpp)
+add_executable(rtm_tests tests/test_main.cpp tests/test_gpu_layout.cpp tests/test_geometry.cpp)
 target_link_libraries(rtm_tests PRIVATE rtm)
 rtm_warnings(rtm_tests)
 add_test(NAME rtm_tests COMMAND rtm_tests)

@@ -6,16 +6,14 @@
 //          │         [arcade]         │  z = -6.2  floor-standing, faces the entrance
 //          │                          │
 //   left   │ [CRT TV]       [radio]   │  z = -3    pedestals at x = ±1.5,
-//   wall   │ [telephone]    [boombox] │  z =  0    exhibits face the walkway
+//   wall   │ [clock]        [boombox] │  z =  0    exhibits face the walkway
 //   x=-2.2 │ [camera]   [typewriter]  │  z = +3
 //          │                          │
 //          │           you            │  camera starts at z = +6, looking -Z
 //          └──────────────────────────┘
 //                 entrance (z = +7)
 //
-// Until the OBJ loader exists (하리스), every slot shows a placeholder box of roughly the
-// real object's size. Real model: load kExhibits[i].objPath, then fit it into the slot
-// with fitToSlot() so it sits on the pedestal at the right scale.
+// Each slot loads its OBJ, with a box fallback for missing or unreadable assets.
 #include <array>
 
 #include "scene/scene.h"

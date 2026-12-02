@@ -90,7 +90,7 @@ assets/        models/ and textures/ — see docs/CREDITS.md
 external/glad/ generated loader: OpenGL 4.1 core (don't edit)
 ```
 
-The hallway layout (6 pedestals + arcade) lives in `src/scene/gallery.*`. Exhibits are placeholder boxes until the OBJ loader lands. See `docs/HANDOFF.md`.
+The hallway layout (6 pedestals + arcade) lives in `src/scene/gallery.*`. Each exhibit loads its OBJ and MTL from `assets/models/` and uses a placeholder box if the OBJ is missing or unreadable. See `docs/CREDITS.md` for asset sources.
 
 ## Progressive path tracer
 
@@ -103,9 +103,12 @@ camera, FOV, exhibit, light, resolution and shader changes reset it automaticall
 
 Enable **Material test scene** to inspect a polished metal sphere, clear glass
 sphere and an emissive target. The team's normal gallery remains the default.
-The constant-material raster baseline shares the tracer's GGX BRDF, light
-parameters and exposure/tonemap. Raster shadow/normal maps and final exhibit
-assets remain the other module handoffs.
+Raster and tracing share a GGX BRDF, lighting parameters and exposure/tonemap.
+Raster runs on the full exhibit meshes and uses their material maps. In trace
+and split modes, the Museum panel shows the actual tracer triangle count and
+lets you change the target exhibit mesh ratio. Moving the slider rebuilds the
+tracer geometry when you release it. Seam and topology constraints may keep some
+meshes above the target ratio.
 
 ```powershell
 .\build\windows\Release\museum.exe --mode trace

@@ -100,18 +100,40 @@ Hit traceGpuData(const GpuSceneData& g, glm::vec3 o, glm::vec3 d) {
     return hit;
 }
 
-// Ground truth: every triangle of every instance, transformed to world space.
-Hit traceBruteForce(const Scene& s, glm::vec3 o, glm::vec3 d) {
+struct WorldTriangles {
+    AABB bounds;
+    std::vector<glm::vec3> vertices;
+};
+
+std::vector<WorldTriangles> worldTriangles(const Scene& scene) {
+    std::vector<WorldTriangles> instances;
+    for (const auto& instance : scene.instances) {
+        const auto matrix = instance.transform.matrix();
+        const auto& mesh = scene.meshes[instance.mesh];
+        auto& world = instances.emplace_back();
+        world.vertices.reserve(mesh.indices.size());
+        for (auto index : mesh.indices) {
+            const glm::vec3 position = matrix * glm::vec4(mesh.vertices[index].position, 1.0f);
+            world.bounds.grow(position);
+            world.vertices.push_back(position);
+        }
+    }
+    return instances;
+}
+
+// Scan world-space triangles using only independently derived instance bounds.
+Hit traceBruteForce(const std::vector<WorldTriangles>& instances, glm::vec3 o, glm::vec3 d) {
     Hit hit;
-    for (size_t i = 0; i < s.instances.size(); ++i) {
-        const glm::mat4 m = s.instances[i].transform.matrix();
-        const Mesh& mesh = s.meshes[static_cast<size_t>(s.instances[i].mesh)];
-        for (size_t k = 0; k + 2 < mesh.indices.size(); k += 3) {
-            const glm::vec3 p0 = m * glm::vec4(mesh.vertices[mesh.indices[k]].position, 1.0f);
-            const glm::vec3 p1 = m * glm::vec4(mesh.vertices[mesh.indices[k + 1]].position, 1.0f);
-            const glm::vec3 p2 = m * glm::vec4(mesh.vertices[mesh.indices[k + 2]].position, 1.0f);
+    const glm::vec3 invD = safeInv(d);
+    for (size_t i = 0; i < instances.size(); ++i) {
+        const auto& world = instances[i];
+        if (intersectAABB(o, invD, world.bounds.min, world.bounds.max, hit.t) == kInf) continue;
+        for (size_t k = 0; k + 2 < world.vertices.size(); k += 3) {
             float t;
-            if (intersectTri(o, d, p0, p1, p2, hit.t, t)) { hit.t = t; hit.instance = static_cast<int>(i); }
+            if (intersectTri(o, d, world.vertices[k], world.vertices[k + 1], world.vertices[k + 2], hit.t, t)) {
+                hit.t = t;
+                hit.instance = static_cast<int>(i);
+            }
         }
     }
     return hit;
@@ -220,6 +242,7 @@ TEST(bvh_invariants) {
 TEST(traversal_matches_brute_force) {
     const Scene s = rotatedTestScene();
     const GpuSceneData g = packScene(s);
+    const auto reference = worldTriangles(s);
     std::mt19937 rng(1234);
     std::uniform_real_distribution<float> U(-1.0f, 1.0f);
 
@@ -228,7 +251,7 @@ TEST(traversal_matches_brute_force) {
     for (int i = 0; i < kRays; ++i) {
         const glm::vec3 o(U(rng) * 2.0f, 1.0f + U(rng) * 0.9f, U(rng) * 6.5f);  // inside the hallway
         const glm::vec3 d = glm::normalize(glm::vec3(U(rng), U(rng), U(rng)) + glm::vec3(0, 0, -0.3f));
-        const Hit a = traceGpuData(g, o, d), b = traceBruteForce(s, o, d);
+        const Hit a = traceGpuData(g, o, d), b = traceBruteForce(reference, o, d);
         const bool bothMiss = a.t >= kInf && b.t >= kInf;
         const bool sameHit = std::abs(a.t - b.t) < 1e-3f * std::max(1.0f, b.t);
         if (!bothMiss && !sameHit) ++mismatches;
