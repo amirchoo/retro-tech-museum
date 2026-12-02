@@ -1,8 +1,12 @@
 #include "tracer/path_tracer.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <glm/gtc/type_ptr.hpp>
+
+#include "scene/gallery.h"
 
 namespace rtm {
 
@@ -12,11 +16,14 @@ namespace {
 struct PassState {
     GLint draw = 0, read = 0, viewport[4]{}, program = 0, vao = 0, active = 0;
     GLint texture0 = 0, array2 = 0;
+    GLint blendSrcRgb = 0, blendDstRgb = 0, blendSrcAlpha = 0, blendDstAlpha = 0;
+    GLint blendEquationRgb = 0, blendEquationAlpha = 0;
     GLboolean depth = glIsEnabled(GL_DEPTH_TEST);
     GLboolean blend = glIsEnabled(GL_BLEND);
     GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
     GLboolean srgb = glIsEnabled(GL_FRAMEBUFFER_SRGB);
-    PassState() {
+    const bool composite;
+    explicit PassState(bool blendOverTarget = false) : composite(blendOverTarget) {
         glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
         glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
         glGetIntegerv(GL_VIEWPORT, viewport);
@@ -31,6 +38,17 @@ struct PassState {
         glDisable(GL_BLEND);
         glDisable(GL_SCISSOR_TEST);
         glDisable(GL_FRAMEBUFFER_SRGB);
+        if (composite) {
+            glGetIntegerv(GL_BLEND_SRC_RGB, &blendSrcRgb);
+            glGetIntegerv(GL_BLEND_DST_RGB, &blendDstRgb);
+            glGetIntegerv(GL_BLEND_SRC_ALPHA, &blendSrcAlpha);
+            glGetIntegerv(GL_BLEND_DST_ALPHA, &blendDstAlpha);
+            glGetIntegerv(GL_BLEND_EQUATION_RGB, &blendEquationRgb);
+            glGetIntegerv(GL_BLEND_EQUATION_ALPHA, &blendEquationAlpha);
+            glEnable(GL_BLEND);
+            glBlendEquation(GL_FUNC_ADD);
+            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        }
     }
     ~PassState() {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(draw));
@@ -43,6 +61,11 @@ struct PassState {
         glActiveTexture(GL_TEXTURE2);
         glBindTexture(GL_TEXTURE_2D_ARRAY, static_cast<GLuint>(array2));
         glActiveTexture(static_cast<GLenum>(active));
+        if (composite) {
+            glBlendFuncSeparate(blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha);
+            glBlendEquationSeparate(blendEquationRgb, blendEquationAlpha);
+            glDisable(GL_BLEND);
+        }
         if (depth) glEnable(GL_DEPTH_TEST);
         if (blend) glEnable(GL_BLEND);
         if (scissor) glEnable(GL_SCISSOR_TEST);
@@ -50,7 +73,58 @@ struct PassState {
     }
 };
 
+void applyTraceLights(const Shader& shader, const std::vector<SpotLight>& lights, const SpotLight* flashlight) {
+    constexpr int kMaxTraceLights = 16;  // matches RTM_MAX_TRACE_LIGHTS in tracer.frag
+    std::array<glm::vec4, kMaxTraceLights> positions, directions, colors;
+    int count = 0;
+    const auto add = [&](const SpotLight& light) {
+        const float inner = std::clamp(light.innerDeg, 0.0f, 89.8f);
+        const float outer = std::clamp(light.outerDeg, inner + 0.1f, 89.9f);
+        positions[count] = glm::vec4(light.position, std::max(light.radius, 0.0f));
+        directions[count] = glm::vec4(light.direction(), std::cos(glm::radians(inner)));
+        colors[count] = glm::vec4(glm::max(light.color, glm::vec3(0)) * std::max(light.intensity, 0.0f),
+                                 std::cos(glm::radians(outer)));
+        ++count;
+    };
+    for (const SpotLight& light : lights) {
+        if (count == kMaxTraceLights) break;
+        add(light);
+    }
+    if (flashlight && count < kMaxTraceLights) add(*flashlight);
+    shader.set("uLightCount", count);
+    shader.set("uAmbient", lights.empty() ? 0.0f : std::max(lights.front().ambient, 0.0f));
+    if (count > 0) {
+        glUniform4fv(glGetUniformLocation(shader.id(), "uLightPosRadius[0]"), count, glm::value_ptr(positions[0]));
+        glUniform4fv(glGetUniformLocation(shader.id(), "uLightDirCosInner[0]"), count, glm::value_ptr(directions[0]));
+        glUniform4fv(glGetUniformLocation(shader.id(), "uLightColorCosOuter[0]"), count, glm::value_ptr(colors[0]));
+    }
+}
+
 }  // namespace
+
+void openTraceLampRims(Scene& traceScene) {
+    const auto lamp = std::find_if(traceScene.meshes.begin(), traceScene.meshes.end(),
+        [](const Mesh& mesh) { return mesh.name == "hanging lamp"; });
+    if (lamp == traceScene.meshes.end()) return;
+
+    // A prism's filled rim cap would block the bulb's shadow rays. Keep the rim
+    // sides and open its mouth in the geometry used by the tracer.
+    std::vector<uint32_t> indices;
+    std::vector<SubMesh> submeshes;
+    for (const SubMesh& part : lamp->submeshes) {
+        const auto first = lamp->indices.begin() + part.firstIndex;
+        const auto end = first + part.indexCount;
+        const bool filledRim = std::all_of(first, end, [&](uint32_t index) {
+            const Vertex& vertex = lamp->vertices[index];
+            return vertex.normal.y > 0.99f && vertex.position.y < -kLampDrop;
+        });
+        if (filledRim) continue;
+        submeshes.push_back({static_cast<uint32_t>(indices.size()), part.indexCount, part.material});
+        indices.insert(indices.end(), first, end);
+    }
+    lamp->indices.swap(indices);
+    lamp->submeshes.swap(submeshes);
+}
 
 PathTracer::PathTracer() {
     glGenVertexArrays(1, &vao_);
@@ -94,7 +168,8 @@ void PathTracer::setSettings(TracerSettings settings) {
     settings.indirectClamp = std::clamp(settings.indirectClamp, 0.0f, 100.0f);
     if (settings.resolutionScale != settings_.resolutionScale ||
         settings.samplesPerFrame != settings_.samplesPerFrame || settings.maxBounces != settings_.maxBounces ||
-        settings.indirectClamp != settings_.indirectClamp)
+        settings.indirectClamp != settings_.indirectClamp ||
+        settings.transparentBackground != settings_.transparentBackground)
         reset();
     settings_ = settings;
 }
@@ -103,6 +178,16 @@ void PathTracer::setBaseColorTextures(GLuint textureArray, int layers) {
     baseColorArray_ = textureArray;
     baseColorLayers_ = textureArray ? std::max(layers, 0) : 0;
     reset();
+}
+
+void PathTracer::bindBaseColorTextures(const Shader& shader) const {
+    shader.set("uBaseColorTextures", 2);
+    shader.set("uBaseColorLayerCount", baseColorLayers_);
+    GLint active = 0;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, baseColorLayers_ > 0 ? baseColorArray_ : whiteArray_);
+    glActiveTexture(static_cast<GLenum>(active));
 }
 
 bool PathTracer::resize(int framebufferWidth, int framebufferHeight) {
@@ -145,12 +230,24 @@ bool PathTracer::resize(int framebufferWidth, int framebufferHeight) {
 
 bool PathTracer::render(const GpuScene& scene, const glm::mat4& invViewProj, const glm::vec3& camera,
                         const SpotLight& light, int framebufferWidth, int framebufferHeight) {
+    return render(scene, invViewProj, camera, std::vector<SpotLight>{light}, nullptr, framebufferWidth, framebufferHeight);
+}
+
+bool PathTracer::render(const GpuScene& scene, const glm::mat4& invViewProj, const glm::vec3& camera,
+                        const std::vector<SpotLight>& lights, const SpotLight* flashlight,
+                        int framebufferWidth, int framebufferHeight, int bulbMaterial) {
     if (framebufferWidth <= 0 || framebufferHeight <= 0) { reset(); return true; }
     if (!ok() || !resize(framebufferWidth, framebufferHeight)) return false;
-    if (!haveView_ || lastInvViewProj_ != invViewProj || lastCamera_ != camera || !(lastLight_ == light)) reset();
+    const auto extra = flashlight ? std::optional<SpotLight>{*flashlight} : std::nullopt;
+    if (lastLights_ != lights || !(lastFlashlight_ == extra) || lastBulbMaterial_ != bulbMaterial) {
+        lastLights_ = lights;
+        lastFlashlight_ = extra;
+        lastBulbMaterial_ = bulbMaterial;
+        reset();
+    }
+    if (!haveView_ || lastInvViewProj_ != invViewProj || lastCamera_ != camera) reset();
     lastInvViewProj_ = invViewProj;
     lastCamera_ = camera;
-    lastLight_ = light;
     haveView_ = true;
 
     // Stop before float sample weights lose integer precision; UI can reset.
@@ -161,7 +258,9 @@ bool PathTracer::render(const GpuScene& scene, const glm::mat4& invViewProj, con
     glViewport(0, 0, width_, height_);
     trace_.use();
     scene.bind(trace_.id());
-    light.apply(trace_);
+    applyTraceLights(trace_, lights, flashlight);
+    trace_.set("uBulbMaterial", bulbMaterial);
+    trace_.set("uTransparentBackground", settings_.transparentBackground ? 1 : 0);
     trace_.set("uInvViewProj", invViewProj);
     trace_.set("uCameraPos", camera);
     trace_.set("uResolution", glm::vec2(width_, height_));
@@ -173,10 +272,7 @@ bool PathTracer::render(const GpuScene& scene, const glm::mat4& invViewProj, con
     trace_.set("uPrevious", 0);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, textures_[read_]);
-    trace_.set("uBaseColorTextures", 2);
-    trace_.set("uBaseColorLayerCount", baseColorLayers_);
-    glActiveTexture(GL_TEXTURE2);
-    glBindTexture(GL_TEXTURE_2D_ARRAY, baseColorLayers_ > 0 ? baseColorArray_ : whiteArray_);
+    bindBaseColorTextures(trace_);
     glBindVertexArray(vao_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     read_ = write;
@@ -188,12 +284,13 @@ bool PathTracer::render(const GpuScene& scene, const glm::mat4& invViewProj, con
 
 void PathTracer::display(int framebufferWidth, int framebufferHeight, float exposure, float divider) const {
     if (!samples_ || framebufferWidth <= 0 || framebufferHeight <= 0) return;
-    PassState state;
+    PassState state(settings_.transparentBackground);
     glViewport(0, 0, framebufferWidth, framebufferHeight);
     display_.use();
     display_.set("uAccumulation", 0);
     display_.set("uExposure", std::max(exposure, 0.0f));
     display_.set("uDivider", std::clamp(divider, 0.0f, 1.0f));
+    display_.set("uTransparentBackground", settings_.transparentBackground ? 1 : 0);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, textures_[read_]);
     glBindVertexArray(vao_);

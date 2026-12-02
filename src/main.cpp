@@ -36,6 +36,7 @@
 #include "scene/exhibit_interaction.h"
 #include "geometry/qem.h"
 #include "scene/lights.h"
+#include "tracer/base_color_textures.h"
 #include "tracer/path_tracer.h"
 #include "tracer/test_scene.h"
 
@@ -50,8 +51,6 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 namespace {
 
 enum class RenderMode { Raster = 0, PathTrace = 1, Split = 2, Cast = 3 };
-
-constexpr double kMotionPreviewHoldSeconds = 0.2;
 
 struct InspectionBackdrop {
     GLuint framebuffer = 0, texture = 0, depth = 0;
@@ -95,12 +94,19 @@ struct InspectionBackdrop {
 };
 
 bool saveScreenshot(const char* path, int w, int h) {
+    if (w <= 0 || h <= 0) return false;
     std::vector<unsigned char> px(static_cast<size_t>(w) * h * 3);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadBuffer(GL_BACK);
     glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, px.data());
     stbi_flip_vertically_on_write(1);
-    return stbi_write_png(path, w, h, 3, px.data(), w * 3) != 0;
+    const bool saved = stbi_write_png(path, w, h, 3, px.data(), w * 3) != 0;
+    double luminanceSum = 0.0;
+    for (size_t i = 0; i < px.size(); i += 3)
+        luminanceSum += 0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2];
+    const double meanLuminance = luminanceSum / (255.0 * w * h);
+    std::printf("[smoke-test] mean luminance %.5f\n", meanLuminance);
+    return saved && meanLuminance >= 0.01;
 }
 
 void drawRaster(const rtm::Scene& scene, const std::vector<rtm::GpuMesh>& meshes, const rtm::Shader& sh) {
@@ -163,9 +169,10 @@ int main(int argc, char** argv) {
     rtm::Shader rasterShader("raster_basic.vert", "raster_basic.frag");
     rtm::RasterRenderer rasterRenderer;
     rtm::Shader castShader("fullscreen.vert", "debug_cast.frag");
+    rtm::TracerBaseColorTextures traceTextures;
     rtm::PathTracer tracer;
     tracer.setSettings(initialSettings);
-    rtm::TracerSettings stationarySettings = tracer.settings();
+    rtm::TracerSettings traceSettings = tracer.settings();
     if (!rasterShader.ok() || !rasterRenderer.ok() || !castShader.ok() || !tracer.ok()) return 1;
 
     rtm::Scene scene = testScene ? rtm::makeTracerTestScene() : rtm::makeGallery();
@@ -173,10 +180,20 @@ int main(int argc, char** argv) {
     gpuMeshes.reserve(scene.meshes.size());
     for (const rtm::Mesh& m : scene.meshes) gpuMeshes.emplace_back(m);
     rtm::GpuScene gpuScene;
+    rtm::GpuScene inspectionGpuScene;
     rtm::Scene traceScene;
+    int bulbMaterial = -1;
+    const auto loadTraceTextures = [&] {
+        traceTextures.load(scene);
+        tracer.setBaseColorTextures(traceTextures.texture(), traceTextures.layerCount());
+        const auto bulb = std::find_if(scene.materials.begin(), scene.materials.end(),
+            [](const rtm::Material& material) { return material.name == "lamp: bulb"; });
+        bulbMaterial = bulb == scene.materials.end() ? -1 : static_cast<int>(bulb - scene.materials.begin());
+    };
     float traceMeshRatio = 0.25f;
     auto rebuildTraceScene = [&] {
         traceScene = scene;
+        rtm::openTraceLampRims(traceScene);
         if (!testScene && traceMeshRatio < 1.0f) {
             for (const auto& instance : scene.instances) {
                 if (!instance.exhibit) continue;
@@ -186,8 +203,10 @@ int main(int argc, char** argv) {
                 }
             }
         }
+        traceTextures.remapMaterials(traceScene);
         gpuScene.upload(traceScene);
     };
+    loadTraceTextures();
     rebuildTraceScene();
 
     GLuint emptyVao = 0;  // core profile needs a bound VAO even for attribute-less draws
@@ -195,12 +214,11 @@ int main(int argc, char** argv) {
 
     rtm::Camera camera;
     camera.position = {0.0f, 1.6f, 6.0f};  // hallway entrance, looking down the hall (-Z)
-    rtm::SpotLight light;  // path tracer + test scene light (raster gallery uses the lamps below)
-    // Raster gallery lighting: one hanging lamp per exhibit + a flashlight on the camera.
+    rtm::SpotLight light;  // material test scene and debug ray caster
     float lampIntensity = 25.0f;
     bool flashlightOn = true;
     float flashlightIntensity = 6.0f;
-    const auto rasterLights = [&] {
+    const auto galleryLights = [&] {
         return testScene ? std::vector<rtm::SpotLight>{light} : rtm::galleryLamps(lampIntensity);
     };
     const auto flashlight = [&] {
@@ -212,16 +230,19 @@ int main(int argc, char** argv) {
         f.intensity = flashlightIntensity;
         f.innerDeg = 10.0f;
         f.outerDeg = 20.0f;
+        f.radius = 0.0f;
         return f;
     };
     rtm::ExhibitInspection inspection;
     InspectionBackdrop backdrop;
     rtm::Shader backdropShader("fullscreen.vert", "inspect_backdrop.frag");
     bool orbitDragging = false;
+    int packedInspection = -1;
     const auto inspectExhibit = [&](int index) {
         const auto& mesh = scene.meshes[scene.instances[index].mesh];
         inspection.open(scene, index, !testScene && mesh.name.rfind("placeholder: ", 0) != 0);
         backdrop.ready = false;
+        packedInspection = -1;
         window.setCursorCaptured(false);
         tracer.reset();
     };
@@ -242,7 +263,6 @@ int main(int argc, char** argv) {
     bool f5WasDown = false, fWasDown = false, tWasDown = false, lWasDown = false;
     bool draggingDivider = false;
     double lastTime = glfwGetTime();
-    double motionPreviewUntil = lastTime;
     int frame = 0;
     bool renderOk = true;
     auto reloadShaders = [&] {
@@ -252,7 +272,6 @@ int main(int argc, char** argv) {
         castShader.reload();
         tracer.reload();
     };
-
     while (!window.shouldClose()) {
         glfwPollEvents();
         const double now = glfwGetTime();
@@ -329,11 +348,8 @@ int main(int argc, char** argv) {
             mode = mode == RenderMode::Raster ? RenderMode::PathTrace : RenderMode::Raster;
 
         if (inspection.selected < 0 && !closeInspection &&
-            (!io.WantCaptureKeyboard || window.cursorCaptured()) && camera.update(h, dt, window.cursorCaptured())) {
-            motionPreviewUntil = now + kMotionPreviewHoldSeconds;
+            (!io.WantCaptureKeyboard || window.cursorCaptured()) && camera.update(h, dt, window.cursorCaptured()))
             tracer.reset();
-        }
-        const bool useMotionPreview = now < motionPreviewUntil;
         // TODO(아미르): clamp camera.position against the BVH here (collision).
 
         // ---- UI ----
@@ -379,11 +395,10 @@ int main(int argc, char** argv) {
             ImGui::SliderFloat("FOV", &camera.fovY, 30.0f, 100.0f);
             ImGui::SliderFloat("Exposure", &exposure, 0.1f, 4.0f);
             if (mode == RenderMode::PathTrace || mode == RenderMode::Split) {
-                ImGui::SliderFloat("Trace resolution", &stationarySettings.resolutionScale, 0.25f, 1.0f, "%.2f");
-                ImGui::SliderInt("Samples / frame", &stationarySettings.samplesPerFrame, 1, 16);
-                ImGui::SliderInt("Max bounces", &stationarySettings.maxBounces, 1, 16);
-                ImGui::SliderFloat("Indirect clamp (0 off)", &stationarySettings.indirectClamp, 0.0f, 20.0f, "%.1f");
-                if (useMotionPreview) ImGui::TextUnformatted("Motion preview active");
+                ImGui::SliderFloat("Trace resolution", &traceSettings.resolutionScale, 0.25f, 1.0f, "%.2f");
+                ImGui::SliderInt("Samples / frame", &traceSettings.samplesPerFrame, 1, 16);
+                ImGui::SliderInt("Max bounces", &traceSettings.maxBounces, 1, 16);
+                ImGui::SliderFloat("Indirect clamp (0 off)", &traceSettings.indirectClamp, 0.0f, 20.0f, "%.1f");
                 ImGui::Text("%u frames / %u spp (%d x %d)", tracer.frames(), tracer.samples(), tracer.width(), tracer.height());
                 if (ImGui::Button("Reset accumulation")) tracer.reset();
             }
@@ -395,6 +410,7 @@ int main(int argc, char** argv) {
                 scene = testScene ? rtm::makeTracerTestScene() : rtm::makeGallery();
                 gpuMeshes.clear();
                 for (const rtm::Mesh& mesh : scene.meshes) gpuMeshes.emplace_back(mesh);
+                loadTraceTextures();
                 rebuildTraceScene();
                 rasterRenderer.invalidateEnvironment();
                 syncExhibitYaw();
@@ -437,13 +453,12 @@ int main(int argc, char** argv) {
                     tracer.reset();
                 }
             }
-            if (!testScene && ImGui::CollapsingHeader("Lamps (raster)", ImGuiTreeNodeFlags_DefaultOpen)) {
+            if (!testScene && ImGui::CollapsingHeader("Lamps", ImGuiTreeNodeFlags_DefaultOpen)) {
                 ImGui::SliderFloat("Lamp intensity", &lampIntensity, 0.0f, 80.0f);
                 ImGui::Checkbox("Flashlight (L)", &flashlightOn);
                 ImGui::SliderFloat("Flashlight intensity", &flashlightIntensity, 0.0f, 30.0f);
-                ImGui::TextDisabled("Path tracer still uses the Spotlight below");
             }
-            if (ImGui::CollapsingHeader("Spotlight")) {
+            if ((testScene || mode == RenderMode::Cast) && ImGui::CollapsingHeader("Spotlight")) {
                 ImGui::DragFloat3("Position", &light.position.x, 0.05f);
                 ImGui::DragFloat3("Target", &light.target.x, 0.05f);
                 ImGui::ColorEdit3("Color", &light.color.x);
@@ -467,6 +482,12 @@ int main(int argc, char** argv) {
         glViewport(0, 0, fbw, fbh);
         glClearColor(0.05f, 0.05f, 0.06f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        const bool split = mode == RenderMode::Split;
+        const bool pathTrace = mode == RenderMode::PathTrace || split;
+        if (pathTrace) {
+            traceSettings.transparentBackground = inspection.selected >= 0;
+            tracer.setSettings(traceSettings);
+        }
 
         if (fbw > 0 && fbh > 0 && inspection.selected >= 0) {
             const float aspect = static_cast<float>(fbw) / fbh;
@@ -476,7 +497,7 @@ int main(int argc, char** argv) {
                     if (backdrop.ready) {
                         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
                         rasterRenderer.render(scene, gpuMeshes, camera.view(), camera.projection(aspect),
-                                              camera.position, rasterLights(), nullptr, exposure);
+                                              camera.position, galleryLights(), nullptr, exposure);
                     }
                     glBindFramebuffer(GL_FRAMEBUFFER, 0);
                     glViewport(0, 0, fbw, fbh);
@@ -502,42 +523,56 @@ int main(int argc, char** argv) {
             studio.color = glm::vec3(1.0f);
             studio.intensity = 2.5f * glm::dot(studio.position - studio.target, studio.position - studio.target);
             studio.ambient = 0.35f;
-            rasterRenderer.render(scene, gpuMeshes, glm::lookAt(eye, inspection.center, up),
-                glm::perspective(glm::radians(38.0f), aspect, 0.05f * inspection.radius,
-                                 glm::length(eye - inspection.center) + 3.0f * inspection.radius),
-                eye, studio, exposure, &scene.instances[inspection.selected]);
+            studio.radius = 0.0f;
+            const glm::mat4 view = glm::lookAt(eye, inspection.center, up);
+            const glm::mat4 proj = glm::perspective(glm::radians(38.0f), aspect, 0.05f * inspection.radius,
+                                                    glm::length(eye - inspection.center) + 3.0f * inspection.radius);
+            const auto& selected = scene.instances[inspection.selected];
+            if (mode != RenderMode::PathTrace) {
+                if (split) {
+                    const int leftWidth = static_cast<int>(std::ceil(fbw * divider - 0.5f));
+                    glEnable(GL_SCISSOR_TEST);
+                    glScissor(0, 0, leftWidth, fbh);
+                }
+                rasterRenderer.render(scene, gpuMeshes, view, proj, eye, studio, exposure, &selected);
+                if (split) glDisable(GL_SCISSOR_TEST);
+            }
+            if (pathTrace) {
+                if (packedInspection != inspection.selected) {
+                    rtm::Scene selectedScene;
+                    selectedScene.materials = traceScene.materials;
+                    selectedScene.meshes.push_back(scene.meshes[selected.mesh]);
+                    selectedScene.instances.push_back(selected);
+                    selectedScene.instances.front().mesh = 0;
+                    inspectionGpuScene.upload(selectedScene);
+                    packedInspection = inspection.selected;
+                    tracer.reset();
+                }
+                renderOk = tracer.render(inspectionGpuScene, glm::inverse(proj * view), eye, studio, fbw, fbh);
+                if (!renderOk) break;
+                tracer.display(fbw, fbh, exposure, split ? divider : 0.0f);
+            }
         } else if (fbw > 0 && fbh > 0) {
             const glm::mat4 view = camera.view();
             const glm::mat4 proj = camera.projection(static_cast<float>(fbw) / static_cast<float>(fbh));
-            if (mode == RenderMode::Raster || mode == RenderMode::Split) {
-                const rtm::SpotLight flashlightLight = flashlight();
+            const auto lights = galleryLights();
+            const rtm::SpotLight flashlightLight = flashlight();
+            const rtm::SpotLight* extra = flashlightOn && !testScene ? &flashlightLight : nullptr;
+            if (mode == RenderMode::Raster || split) {
                 rasterRenderer.render(
                     scene,
                     gpuMeshes,
                     view,
                     proj,
                     camera.position,
-                    rasterLights(),
-                    flashlightOn && !testScene ? &flashlightLight : nullptr,
+                    lights,
+                    extra,
                     exposure);
             }
-            if (mode == RenderMode::PathTrace || mode == RenderMode::Split) {
-                rtm::TracerSettings frameSettings = stationarySettings;
-                if (useMotionPreview) {
-                    frameSettings.resolutionScale = 0.25f;
-                    frameSettings.samplesPerFrame = 1;
-                    frameSettings.maxBounces = std::min(frameSettings.maxBounces, 2);
-                }
-                tracer.setSettings(frameSettings);
-                renderOk = tracer.render(gpuScene, glm::inverse(proj * view), camera.position, light, fbw, fbh);
+            if (pathTrace) {
+                renderOk = tracer.render(gpuScene, glm::inverse(proj * view), camera.position, lights, extra, fbw, fbh, bulbMaterial);
                 if (!renderOk) break;
-                tracer.display(fbw, fbh, exposure, mode == RenderMode::Split ? divider : 0.0f);
-                if (mode == RenderMode::Split && !noUi) {
-                    const ImVec2 displaySize = io.DisplaySize;
-                    const float x = divider * displaySize.x;
-                    ImDrawList* overlay = ImGui::GetForegroundDrawList();
-                    overlay->AddLine(ImVec2(x, 0), ImVec2(x, displaySize.y), IM_COL32(255, 255, 255, 200), 2.0f);
-                }
+                tracer.display(fbw, fbh, exposure, split ? divider : 0.0f);
             } else if (mode == RenderMode::Cast) {
                 castShader.use();
                 gpuScene.bind(castShader.id());
@@ -546,6 +581,7 @@ int main(int argc, char** argv) {
                 castShader.set("uView", castView);
                 castShader.set("uExposure", exposure);
                 light.apply(castShader);
+                tracer.bindBaseColorTextures(castShader);
                 glDisable(GL_DEPTH_TEST);
                 glBindVertexArray(emptyVao);
                 glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -554,6 +590,10 @@ int main(int argc, char** argv) {
             }
         } else tracer.reset();
 
+        if (fbw > 0 && fbh > 0 && split && !noUi) {
+            const float x = divider * io.DisplaySize.x;
+            ImGui::GetForegroundDrawList()->AddLine(ImVec2(x, 0), ImVec2(x, io.DisplaySize.y), IM_COL32(255, 255, 255, 200), 2.0f);
+        }
         if (!noUi && inspection.selected < 0 && window.cursorCaptured()) {
             const ImVec2 center(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f);
             auto* overlay = ImGui::GetForegroundDrawList();
@@ -561,11 +601,10 @@ int main(int argc, char** argv) {
             overlay->AddCircleFilled(center, 2.0f, IM_COL32(255, 255, 255, 230));
         }
         ImGui::Render();
-        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
-        GL_CHECK("frame");
 
         if (smokeOut && ++frame == smokeFrames) {
-            const bool ok = saveScreenshot(smokeOut, fbw, fbh) && !rtm::checkGLErrors("smoke test", __FILE__, __LINE__);
+            const bool saved = saveScreenshot(smokeOut, fbw, fbh);
+            const bool ok = !rtm::checkGLErrors("smoke test", __FILE__, __LINE__) && saved;
             std::printf("[smoke-test] %s -> %s (%u spp, %d x %d)\n", ok ? "OK" : "FAILED", smokeOut,
                         tracer.samples(), tracer.width(), tracer.height());
             glDeleteVertexArrays(1, &emptyVao);
@@ -574,6 +613,8 @@ int main(int argc, char** argv) {
             ImGui::DestroyContext();
             return ok ? 0 : 1;
         }
+        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+        GL_CHECK("frame");
         window.swap();
     }
 
