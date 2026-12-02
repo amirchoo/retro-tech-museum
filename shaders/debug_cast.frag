@@ -6,6 +6,7 @@
 #include "pbr.glsl"
 #include "lighting.glsl"
 #include "tonemap.glsl"
+#include "tracer_base_color.glsl"
 
 in vec2 vUV;
 out vec4 fragColor;
@@ -31,6 +32,7 @@ void main() {
     if (uView == 2) { fragColor = vec4(hashColor(hit.instance + 1), 1.0); return; }
 
     RtmMaterial m = rtmMaterial(s.material);
+    m.baseColor = tracerBaseColor(m, s.uv);
     vec3 toLight = uLightPos - s.position;
     float dist = length(toLight);
     vec3 L = toLight / dist;

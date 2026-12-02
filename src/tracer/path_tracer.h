@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
+#include <vector>
 
 #include "core/shader.h"
 #include "scene/gpu_scene.h"
@@ -8,11 +10,14 @@
 
 namespace rtm {
 
+void openTraceLampRims(Scene& traceScene);
+
 struct TracerSettings {
     float resolutionScale = 0.5f;
     int samplesPerFrame = 1;
     int maxBounces = 4;
     float indirectClamp = 3.0f;  // 0 = unbiased; positive = suppress rare bright paths
+    bool transparentBackground = false;
 };
 
 // Owns linear HDR accumulation only. display() applies exposure/tonemapping;
@@ -33,9 +38,13 @@ public:
     // Loader supplies an sRGB texture array; ownership stays with the loader.
     // Layer indices correspond to RtmMaterial.baseColorTex. 0 disables textures.
     void setBaseColorTextures(GLuint textureArray, int layers);
+    void bindBaseColorTextures(const Shader& shader) const;
 
     bool render(const GpuScene& scene, const glm::mat4& invViewProj, const glm::vec3& camera,
                 const SpotLight& light, int framebufferWidth, int framebufferHeight);
+    bool render(const GpuScene& scene, const glm::mat4& invViewProj, const glm::vec3& camera,
+                const std::vector<SpotLight>& lights, const SpotLight* flashlight,
+                int framebufferWidth, int framebufferHeight, int bulbMaterial = -1);
     void display(int framebufferWidth, int framebufferHeight, float exposure = 1.0f,
                  float divider = 0.0f) const;
 
@@ -64,7 +73,9 @@ private:
     bool haveView_ = false;
     glm::mat4 lastInvViewProj_{1};
     glm::vec3 lastCamera_{0};
-    SpotLight lastLight_;
+    std::vector<SpotLight> lastLights_;
+    std::optional<SpotLight> lastFlashlight_;
+    int lastBulbMaterial_ = -1;
 };
 
 }  // namespace rtm

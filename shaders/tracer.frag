@@ -1,7 +1,17 @@
 #version 410 core
 #include "scene_access.glsl"
 #include "pbr.glsl"
-#include "lighting.glsl"
+#include "tracer_base_color.glsl"
+
+#define RTM_MAX_TRACE_LIGHTS 16
+
+uniform int uLightCount;
+uniform vec4 uLightPosRadius[RTM_MAX_TRACE_LIGHTS];
+uniform vec4 uLightDirCosInner[RTM_MAX_TRACE_LIGHTS];
+uniform vec4 uLightColorCosOuter[RTM_MAX_TRACE_LIGHTS];
+uniform float uAmbient;
+uniform int uBulbMaterial;
+uniform bool uTransparentBackground;
 
 in vec2 vUV;
 out vec4 fragColor;
@@ -10,8 +20,6 @@ uniform mat4 uInvViewProj;
 uniform vec3 uCameraPos;
 uniform vec2 uResolution;
 uniform sampler2D uPrevious;
-uniform sampler2DArray uBaseColorTextures;
-uniform int uBaseColorLayerCount;
 uniform int uPreviousSamples;
 uniform int uFrame;
 uniform int uSamplesPerFrame;
@@ -88,28 +96,47 @@ vec3 limitIndirect(vec3 contribution, int bounce) {
     return contribution;
 }
 
-// The disk is an analytic emitter, independent of the packed mesh contract.
-bool intersectLight(vec3 origin, vec3 direction, out float distance) {
-    distance = RTM_INF;
-    if (uLightRadius <= 1e-4) return false;
-    float cosine = dot(direction, uLightDir);
-    if (cosine >= -1e-6) return false;
-    distance = dot(uLightPos - origin, uLightDir) / cosine;
-    if (distance <= 1e-5) return false;
-    vec3 radial = origin + direction * distance - uLightPos;
-    return dot(radial, radial) <= uLightRadius * uLightRadius;
+float lightCone(int light, float cosAngle) {
+    return smoothstep(uLightColorCosOuter[light].w, uLightDirCosInner[light].w, cosAngle);
+}
+
+int intersectLights(vec3 origin, vec3 direction, inout float distance) {
+    int nearest = -1;
+    for (int light = 0; light < uLightCount; ++light) {
+        vec4 positionRadius = uLightPosRadius[light];
+        vec3 lightDir = uLightDirCosInner[light].xyz;
+        vec4 lightColor = uLightColorCosOuter[light];
+        float cosine = dot(-direction, lightDir);
+        // An analytic disk outside its emitting cone must not hide the mesh bulb.
+        if (positionRadius.w <= 1e-4 || cosine <= max(lightColor.w, 1e-6) ||
+            dot(lightColor.rgb, vec3(1)) <= 0.0) continue;
+        float t = dot(origin - positionRadius.xyz, lightDir) / cosine;
+        if (t <= 1e-5 || t >= distance) continue;
+        vec3 radial = origin + direction * t - positionRadius.xyz;
+        if (dot(radial, radial) <= positionRadius.w * positionRadius.w) {
+            nearest = light;
+            distance = t;
+        }
+    }
+    return nearest;
 }
 
 vec3 directLight(RtmSurface s, RtmMaterial m, vec3 v, bool useMis) {
     float opaqueWeight = 1.0 - m.transmission;
-    if (opaqueWeight <= 0.0) return vec3(0);
-    vec3 lightPoint = uLightPos;
-    bool area = uLightRadius > 1e-4;
-    float lightArea = PI * uLightRadius * uLightRadius;
+    if (opaqueWeight <= 0.0 || uLightCount == 0) return vec3(0);
+    int light = uLightCount == 1 ? 0 : int(randomFloat() * float(uLightCount));
+    vec4 positionRadius = uLightPosRadius[light];
+    vec3 lightDir = uLightDirCosInner[light].xyz;
+    vec3 lightColor = uLightColorCosOuter[light].rgb;
+    if (dot(lightColor, vec3(1)) <= 0.0) return vec3(0);
+    float lightSelectionPdf = 1.0 / float(uLightCount);
+    vec3 lightPoint = positionRadius.xyz;
+    bool area = positionRadius.w > 1e-4;
+    float lightArea = PI * positionRadius.w * positionRadius.w;
     if (area) {
-        float r = uLightRadius * sqrt(randomFloat());
+        float r = positionRadius.w * sqrt(randomFloat());
         float phi = 2.0 * PI * randomFloat();
-        lightPoint += frameFromNormal(uLightDir) * vec3(r * cos(phi), r * sin(phi), 0);
+        lightPoint += frameFromNormal(lightDir) * vec3(r * cos(phi), r * sin(phi), 0);
     }
     vec3 delta = lightPoint - s.position;
     float distance2 = dot(delta, delta);
@@ -117,9 +144,9 @@ vec3 directLight(RtmSurface s, RtmMaterial m, vec3 v, bool useMis) {
     float distance = sqrt(distance2);
     vec3 l = delta / distance;
     float noL = dot(s.normal, l);
-    float cosLight = dot(uLightDir, -l);
+    float cosLight = dot(lightDir, -l);
     if (noL <= 0.0 || dot(s.geomNormal, l) <= 0.0 || cosLight <= 0.0) return vec3(0);
-    float cone = lightCone(-l);
+    float cone = lightCone(light, cosLight);
     if (cone <= 0.0) return vec3(0);
 
     vec3 origin = offsetOrigin(s, l);
@@ -131,15 +158,16 @@ vec3 directLight(RtmSurface s, RtmMaterial m, vec3 v, bool useMis) {
     if (blocker.tri >= 0) return vec3(0);
 
     vec3 f = opaqueWeight * evaluatePbr(m.baseColor, m.metallic, m.roughness, s.normal, v, l);
-    if (!area) return f * noL * uLightColor * cone * cosLight / distance2;
-    float lightPdf = distance2 / (cosLight * lightArea);
+    if (!area) return f * noL * lightColor * cone * cosLight / (distance2 * lightSelectionPdf);
+    float lightPdf = lightSelectionPdf * distance2 / (cosLight * lightArea);
     float bsdfPdf = opaqueWeight * opaquePdf(m, s.normal, v, l);
-    vec3 radiance = uLightColor * cone / lightArea;
+    vec3 radiance = lightColor * cone / lightArea;
     return f * noL * radiance * (useMis ? powerWeight(lightPdf, bsdfPdf) : 1.0) / lightPdf;
 }
 
-vec3 tracePath(vec3 origin, vec3 direction) {
+vec3 tracePath(vec3 origin, vec3 direction, out float coverage) {
     vec3 radiance = vec3(0), throughput = vec3(1);
+    coverage = 1.0;
     float previousPdf = 0.0;
     bool previousDelta = true;
     vec3 previousPosition = origin;
@@ -147,32 +175,36 @@ vec3 tracePath(vec3 origin, vec3 direction) {
     for (int bounce = 0; bounce < 16; ++bounce) {
         if (bounce >= uMaxBounces) break;
         RtmHit hit = rtmIntersectScene(origin, direction, RTM_INF, false);
-        float lightDistance;
-        if (intersectLight(origin, direction, lightDistance) && lightDistance < hit.t) {
-            float area = PI * uLightRadius * uLightRadius;
+        float lightDistance = hit.t;
+        int light = intersectLights(origin, direction, lightDistance);
+        if (light >= 0) {
+            float radius = uLightPosRadius[light].w;
+            float area = PI * radius * radius;
+            float cosLight = dot(-direction, uLightDirCosInner[light].xyz);
             vec3 lightPoint = origin + direction * lightDistance;
             vec3 delta = lightPoint - previousPosition;
-            float lightPdf = dot(delta, delta) / max(-dot(direction, uLightDir) * area, 1e-20);
+            float lightPdf = dot(delta, delta) / max(cosLight * area * float(uLightCount), 1e-20);
             float weight = previousDelta ? 1.0 : powerWeight(previousPdf, lightPdf);
-            radiance += limitIndirect(throughput * (uLightColor * lightCone(-direction) / area) * weight, bounce);
+            vec3 emission = uLightColorCosOuter[light].rgb * lightCone(light, cosLight) / area;
+            radiance += limitIndirect(throughput * emission * weight, bounce);
             break;
         }
         if (hit.tri < 0) {
-            radiance += limitIndirect(throughput * vec3(uAmbient), bounce);
+            if (bounce == 0 && uTransparentBackground) coverage = 0.0;
+            else radiance += limitIndirect(throughput * vec3(uAmbient), bounce);
             break;
         }
 
         RtmSurface s = rtmSurface(origin, direction, hit);
         RtmMaterial m = rtmMaterial(s.material);
-        m.baseColor = clamp(m.baseColor, 0.0, 1.0);
-        if (m.baseColorTex >= 0 && m.baseColorTex < uBaseColorLayerCount)
-            m.baseColor *= textureLod(uBaseColorTextures, vec3(s.uv, float(m.baseColorTex)), 0.0).rgb;
+        m.baseColor = tracerBaseColor(m, s.uv);
         m.metallic = clamp(m.metallic, 0.0, 1.0);
         m.roughness = clamp(m.roughness, 0.0, 1.0);
         m.transmission = clamp(m.transmission, 0.0, 1.0) * (1.0 - m.metallic);
         vec3 v = -direction;
         if (dot(s.normal, v) <= 1e-5) s.normal = s.geomNormal;
-        radiance += limitIndirect(throughput * max(m.emission, vec3(0)), bounce);
+        if (s.material != uBulbMaterial || previousDelta)
+            radiance += limitIndirect(throughput * max(m.emission, vec3(0)), bounce);
         // The final vertex has no continuation sample, so NEE has weight 1.
         radiance += limitIndirect(throughput * directLight(s, m, v, bounce + 1 < uMaxBounces), bounce);
         if (bounce + 1 >= uMaxBounces) break;
@@ -228,7 +260,7 @@ vec3 tracePath(vec3 origin, vec3 direction) {
 void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     uint pixelIndex = uint(pixel.x) + uint(pixel.y) * uint(uResolution.x);
-    vec3 sum = vec3(0);
+    vec4 sum = vec4(0);
     for (int sampleIndex = 0; sampleIndex < 16; ++sampleIndex) {
         if (sampleIndex >= uSamplesPerFrame) break;
         rngState = pixelIndex * 1973u ^ uint(uPreviousSamples + sampleIndex) * 9277u ^ uint(uFrame) * 26699u ^ 0x68bc21ebu;
@@ -237,10 +269,12 @@ void main() {
         vec2 uv = (vec2(pixel) + jitter) / uResolution;
         vec4 farPoint = uInvViewProj * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
         vec3 direction = normalize(farPoint.xyz / farPoint.w - uCameraPos);
-        sum += tracePath(uCameraPos, direction);
+        float coverage;
+        vec3 radiance = tracePath(uCameraPos, direction, coverage);
+        sum += vec4(radiance, coverage);
     }
-    vec3 previous = uPreviousSamples > 0 ? texelFetch(uPrevious, pixel, 0).rgb : vec3(0);
-    if (any(isnan(previous)) || any(isinf(previous))) previous = vec3(0);
+    vec4 previous = uPreviousSamples > 0 ? texelFetch(uPrevious, pixel, 0) : vec4(0);
+    if (any(isnan(previous)) || any(isinf(previous))) previous = vec4(0);
     float total = float(uPreviousSamples + uSamplesPerFrame);
-    fragColor = vec4(previous + (sum - previous * float(uSamplesPerFrame)) / total, 1.0);
+    fragColor = previous + (sum - previous * float(uSamplesPerFrame)) / total;
 }

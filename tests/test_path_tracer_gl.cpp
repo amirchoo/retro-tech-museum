@@ -7,6 +7,7 @@
 
 #include "core/gl.h"
 #include "scene/gallery.h"
+#include "tracer/base_color_textures.h"
 #include "tracer/path_tracer.h"
 #include "tracer/test_scene.h"
 
@@ -132,13 +133,14 @@ int runPathTracerTests() {
     glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_SRGB8_ALPHA8, 1,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,red);
     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    scene.materials[0].baseColor = glm::vec3(1);
+    scene.materials[0].baseColor = glm::vec3(2);
     scene.materials[0].baseColorTex = 0;
     gpu.upload(scene);
     tracer.setBaseColorTextures(textureArray, 1);
     tracer.render(gpu, inv, camera, light, 64, 32);
     glm::vec3 textured = average(read(tracer));
-    check(textured.r > 0.03f && textured.r < 0.1f && textured.g < 1e-4f, "loader texture-array hook samples sRGB as linear color");
+    check(textured.r > 0.10f && textured.r < 0.17f && textured.g < 1e-4f,
+          "texture-array hook applies the tint to linear sRGB samples before clamping");
     tracer.setBaseColorTextures(0, 0);
     glDeleteTextures(1, &textureArray);
 
@@ -176,6 +178,35 @@ int runPathTracerTests() {
     const auto visibleLight = read(tracer);
     check(visibleLight[visibleLight.size()/2 + static_cast<size_t>(tracer.width()/2)].g > 2.0f,
           "analytic disk emits toward the camera on its front side");
+
+    scene = {};
+    scene.materials = {emitter};
+    append(scene, plane(0, 0));
+    gpu.upload(scene); tracer.reset();
+    light.target = {1,0,2.1f}; light.innerDeg = 5; light.outerDeg = 15;
+    tracer.render(gpu, inv, camera, light, 64, 32);
+    const auto offCone = read(tracer);
+    check(glm::length(glm::vec3(offCone[offCone.size()/2 + tracer.width()/2]) - emitter.emission) < 1e-5f,
+          "disk outside its emitting cone reveals the mesh behind it");
+
+    scene.materials = {rtm::Material{}};
+    gpu.upload(scene); tracer.reset();
+    rtm::SpotLight redLamp;
+    redLamp.position = {0,0,2}; redLamp.target = {0,0,0};
+    redLamp.radius = 0; redLamp.ambient = 0; redLamp.intensity = 5; redLamp.color = {1,0,0};
+    rtm::SpotLight blueLamp = redLamp;
+    blueLamp.color = {0,0,1};
+    tracer.setSettings({0.5f,16,1});
+    tracer.render(gpu, inv, camera, redLamp, 64, 32);
+    const float redOnly = average(read(tracer)).r;
+    const std::vector<rtm::SpotLight> lamps{redLamp};
+    for (int i = 0; i < 4; ++i) tracer.render(gpu, inv, camera, lamps, &blueLamp, 64, 32);
+    const auto both = average(read(tracer));
+    check(tracer.samples() == 64 && redOnly > 0.05f && std::abs(both.r - redOnly) < redOnly * 0.07f &&
+          std::abs(both.b - redOnly) < redOnly * 0.07f, "sampling one of two lights preserves their combined brightness");
+    tracer.render(gpu, inv, camera, lamps, nullptr, 64, 32);
+    check(tracer.samples() == 16 && average(read(tracer)).b < 1e-6f,
+          "turning off the flashlight immediately resets its accumulated light");
 
     // An off-axis light and blocker cast a visible shadow onto the back plane.
     scene = {};
@@ -222,14 +253,25 @@ int runPathTracerTests() {
 
     // Render the actual gallery and diagnostic meshes through the GPU contract.
     scene = rtm::makeGallery();
+    const auto originalFloorTint = scene.materials.front().baseColor;
+    const auto galleryLights = rtm::galleryLamps(25.0f);
+    rtm::TracerBaseColorTextures galleryTextures;
+    galleryTextures.load(scene);
+    galleryTextures.remapMaterials(scene);
+    rtm::openTraceLampRims(scene);
+    tracer.setBaseColorTextures(galleryTextures.texture(), galleryTextures.layerCount());
     gpu.upload(scene); tracer.reset();
+    check(galleryTextures.layerCount() >= 6 && scene.materials.front().baseColorTex >= 0 &&
+          glm::vec3(gpu.data().materials.front()) == originalFloorTint,
+          "real gallery textures upload in compact layers and preserve the material tint");
     light = {};
     const glm::vec3 galleryCamera(0,1.6f,6);
     const glm::mat4 galleryInv = glm::inverse(glm::perspective(glm::radians(60.0f), 2.0f, 0.05f, 100.0f) *
         glm::lookAt(galleryCamera, galleryCamera + glm::vec3(0,0,-1), glm::vec3(0,1,0)));
     tracer.setSettings({0.5f, 2, 4});
-    tracer.render(gpu, galleryInv, galleryCamera, light, 64, 32);
-    check(finite(read(tracer)) && glm::length(average(read(tracer))) > 0.02f, "gallery renders finite, nonblack paths");
+    tracer.render(gpu, galleryInv, galleryCamera, galleryLights, nullptr, 64, 32);
+    check(finite(read(tracer)) && glm::length(average(read(tracer))) > 0.02f, "textured multi-light gallery renders finite, nonblack paths");
+    tracer.setBaseColorTextures(0, 0);
     scene = rtm::makeTracerTestScene();
     gpu.upload(scene); tracer.reset();
     tracer.render(gpu, galleryInv, galleryCamera, light, 64, 32);
@@ -258,6 +300,25 @@ int runPathTracerTests() {
     check(viewport[0] == 2 && viewport[1] == 3 && viewport[2] == 50 && viewport[3] == 20 &&
           glIsEnabled(GL_DEPTH_TEST) && glIsEnabled(GL_BLEND) && glIsEnabled(GL_SCISSOR_TEST), "presentation restores GL state");
     glDisable(GL_BLEND); glDisable(GL_SCISSOR_TEST);
+
+    scene = {};
+    scene.materials = {emitter};
+    auto exhibit = plane(0, 0);
+    for (auto& vertex : exhibit.vertices) vertex.position *= 0.025f;
+    exhibit.computeBounds();
+    append(scene, std::move(exhibit));
+    gpu.upload(scene);
+    light.intensity = 0;
+    tracer.setSettings({0.5f, 16, 1, 3.0f, true});
+    tracer.render(gpu, inv, camera, light, 64, 32);
+    glClear(GL_COLOR_BUFFER_BIT);
+    tracer.display(64, 32);
+    glm::vec4 corner(0), center(0);
+    glReadPixels(0,0,1,1,GL_RGBA,GL_FLOAT,&corner);
+    glReadPixels(32,16,1,1,GL_RGBA,GL_FLOAT,&center);
+    check(glm::length(glm::vec3(corner) - glm::vec3(0.1f,0.2f,0.9f)) < 1e-6f &&
+          glm::length(glm::vec3(center) - glm::vec3(corner)) > 0.05f && !glIsEnabled(GL_BLEND),
+          "the path-traced exhibit composites over the backdrop and restores blending");
     glBindFramebuffer(GL_FRAMEBUFFER,0);
     glDeleteFramebuffers(1,&fbo); glDeleteTextures(1,&output);
     check(tracer.reload(), "F5 shader reload succeeds");
