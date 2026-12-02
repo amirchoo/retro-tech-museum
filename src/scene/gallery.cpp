@@ -162,27 +162,29 @@ void addPrism(Mesh& mesh, int sides, float y0, float y1, float apothem0, float a
     side.indexCount = static_cast<uint32_t>(mesh.indices.size()) - side.firstIndex;
     mesh.submeshes.push_back(side);
 
-    // Top: triangle fan. uv = (x, -z) / tile, so tangent +X with w = +1 for normal +Y.
-    SubMesh top;
-    top.firstIndex = static_cast<uint32_t>(mesh.indices.size());
-    top.material = topMat;
-    const uint32_t centre = static_cast<uint32_t>(mesh.vertices.size());
-    for (int i = -1; i < sides; ++i) {
-        Vertex v;
-        v.position = i < 0 ? glm::vec3(0.0f, y1, 0.0f) : corner(i, apothem1, y1);
-        v.normal = {0.0f, 1.0f, 0.0f};
-        v.uv = glm::vec2(v.position.x, -v.position.z) / topTile;
-        v.tangent = {1.0f, 0.0f, 0.0f, 1.0f};
-        mesh.vertices.push_back(v);
+    if (topMat >= 0) {
+        // Top: triangle fan. uv = (x, -z) / tile, so tangent +X with w = +1 for normal +Y.
+        SubMesh top;
+        top.firstIndex = static_cast<uint32_t>(mesh.indices.size());
+        top.material = topMat;
+        const uint32_t centre = static_cast<uint32_t>(mesh.vertices.size());
+        for (int i = -1; i < sides; ++i) {
+            Vertex v;
+            v.position = i < 0 ? glm::vec3(0.0f, y1, 0.0f) : corner(i, apothem1, y1);
+            v.normal = {0.0f, 1.0f, 0.0f};
+            v.uv = glm::vec2(v.position.x, -v.position.z) / topTile;
+            v.tangent = {1.0f, 0.0f, 0.0f, 1.0f};
+            mesh.vertices.push_back(v);
+        }
+        for (int i = 0; i < sides; ++i) {
+            const uint32_t a = centre + 1 + static_cast<uint32_t>(i);
+            const uint32_t b = centre + 1 + static_cast<uint32_t>((i + 1) % sides);
+            // Corners go +X -> +Z (clockwise seen from above), so CCW-from-above is centre, b, a.
+            mesh.indices.insert(mesh.indices.end(), {centre, b, a});
+        }
+        top.indexCount = static_cast<uint32_t>(mesh.indices.size()) - top.firstIndex;
+        mesh.submeshes.push_back(top);
     }
-    for (int i = 0; i < sides; ++i) {
-        const uint32_t a = centre + 1 + static_cast<uint32_t>(i);
-        const uint32_t b = centre + 1 + static_cast<uint32_t>((i + 1) % sides);
-        // Corners go +X -> +Z (clockwise seen from above), so CCW-from-above is centre, b, a.
-        mesh.indices.insert(mesh.indices.end(), {centre, b, a});
-    }
-    top.indexCount = static_cast<uint32_t>(mesh.indices.size()) - top.firstIndex;
-    mesh.submeshes.push_back(top);
 }
 
 // Appends a flat n-gon facing down (-Y) at height y: the visible underside of a lamp bulb.
@@ -200,6 +202,7 @@ void addDiscDown(Mesh& mesh, int sides, float y, float apothem, int material) {
                            : glm::vec3(std::cos(a) * apothem * toCorner, y, std::sin(a) * apothem * toCorner);
         v.normal = {0.0f, -1.0f, 0.0f};
         v.uv = glm::vec2(v.position.x, v.position.z);
+        v.tangent = {1.0f, 0.0f, 0.0f, 1.0f};
         mesh.vertices.push_back(v);
     }
     for (int i = 0; i < sides; ++i) {
@@ -272,7 +275,7 @@ Scene makeGallery() {
     const int rustMat     = addTexturedMaterial(s, "lamp: rusty metal", "rusty_metal_04");
     s.materials[rustMat].metallicTex = addTexture(s, "textures/rusty_metal_04/rusty_metal_04_metal_1k.jpg");
     const int bulbMat     = addMaterial(s, "lamp: bulb", glm::vec3(1.0f), 0.2f);
-    s.materials[bulbMat].emission = {9.0f, 6.5f, 3.6f};  // warm tungsten glow, seen from below
+    s.materials[bulbMat].emission = glm::vec3(20.0f);  // bright white glow, seen from below
     const int bodyMat     = addMaterial(s, "placeholder body", {0.12f, 0.35f, 0.40f}, 0.4f);
     const int frontMat    = addMaterial(s, "placeholder front", {0.80f, 0.45f, 0.15f}, 0.3f, 1.0f);
 
@@ -310,9 +313,9 @@ Scene makeGallery() {
     addPrism(lamp, 8,  -0.60f, -0.03f, 0.008f, 0.008f, rustMat, kRustTile, rustMat, kRustTile);  // rod
     addPrism(lamp, 12, -0.68f, -0.60f, 0.035f, 0.030f, rustMat, kRustTile, rustMat, kRustTile);  // neck
     addPrism(lamp, 16, -0.90f, -0.68f, 0.200f, 0.050f, rustMat, kRustTile, rustMat, kRustTile);  // shade
-    addPrism(lamp, 16, -0.92f, -0.90f, 0.206f, 0.206f, rustMat, kRustTile, rustMat, kRustTile);  // rim
-    addPrism(lamp, 12, bulbY,  -0.70f, 0.040f, 0.030f, bulbMat, 1.0f,      bulbMat, 1.0f);       // bulb
-    addDiscDown(lamp, 12, bulbY, 0.040f, bulbMat);
+    addPrism(lamp, 16, -0.92f, -0.90f, 0.206f, 0.206f, rustMat, kRustTile, -1,      0.0f);       // rim (open mouth)
+    addPrism(lamp, 16, bulbY,  -0.70f, 0.040f, 0.030f, bulbMat, 1.0f,      bulbMat, 1.0f);       // bulb
+    addDiscDown(lamp, 16, bulbY, 0.040f, bulbMat);
     const int lampMesh = addMesh(s, std::move(lamp));
     for (const ExhibitSlot& slot : kExhibits) {
         Instance l{std::string("lamp: ") + slot.name, lampMesh, {}, false};

@@ -16,6 +16,7 @@ uniform vec3 uBaseColor;
 uniform float uMetallic;
 uniform float uRoughness;
 uniform vec3 uEmission;
+uniform bool uIsBulb;
 uniform sampler2D uBaseColorMap;
 uniform sampler2D uMetalRoughMap;
 uniform sampler2D uRoughnessMap;
@@ -97,8 +98,21 @@ void main() {
         if (i >= uLightCount) break;
         vec3 L;
         vec3 irradiance = spotIrradiance(i, vWorldPos, L);
-        if (max(irradiance.r, max(irradiance.g, irradiance.b)) <= 0.0) continue;
-        direct += evaluatePbr(baseColor, metallic, roughness, n, V, L) * max(dot(n, L), 0.0) * irradiance;
+        if (max(irradiance.r, max(irradiance.g, irradiance.b)) > 0.0) {
+            direct += evaluatePbr(baseColor, metallic, roughness, n, V, L) * max(dot(n, L), 0.0) * irradiance;
+        }
+
+        // Near-field omnidirectional bulb glow onto the surrounding fixture (inside of lampshade)
+        vec3 toLamp = uLightPos[i] - vWorldPos;
+        float d2 = dot(toLamp, toLamp);
+        if (d2 < 0.16) {
+            float d = sqrt(d2);
+            vec3 lampDir = toLamp / max(d, 1e-4);
+            float atten = smoothstep(0.40, 0.04, d) / (d2 * 6.0 + 0.05);
+            float nDotL = max(dot(n, lampDir), 0.0);
+            vec3 bulbLight = uLightColor[i] * 0.22 * atten;
+            direct += evaluatePbr(baseColor, metallic, roughness, n, V, lampDir) * nDotL * bulbLight;
+        }
     }
     vec3 ambient = baseColor * uAmbient;
     if (uHasEnvMap) {
@@ -112,6 +126,17 @@ void main() {
         vec3 specularWeight = envBrdfApprox(f0, roughness, noV);
         ambient = (1.0 - metallic) * baseColor * irradiance + prefiltered * specularWeight;
     }
-    vec3 color = ambient + direct + uEmission;
+
+    vec3 emission = uEmission;
+    if (uIsBulb) {
+        // Flat, uniform bright white emission so the flat polygon disc itself glows solidly like a light source
+        emission = vec3(25.0);
+    } else if (dot(uEmission, vec3(1.0)) > 0.0) {
+        float noV = clamp(dot(n, V), 0.0, 1.0);
+        float limb = pow(1.0 - noV, 3.0);
+        emission = uEmission + uEmission * limb * 0.5;
+    }
+
+    vec3 color = ambient + direct + emission;
     fragColor = uOutputLinear ? vec4(color, 1.0) : vec4(displayColor(color, uExposure), 1.0);
 }

@@ -285,6 +285,7 @@ void RasterRenderer::drawScene(const Scene& scene, const std::vector<GpuMesh>& m
             shader_.set("uMetallic", material.metallic);
             shader_.set("uRoughness", material.roughness);
             shader_.set("uEmission", material.emission);
+            shader_.set("uIsBulb", material.name == "lamp: bulb" ? 1 : 0);
             shader_.set("uHasBaseColorMap", hasBaseColorTexture ? 1 : 0);
             shader_.set("uHasMetalRoughMap", hasMetalRoughTexture ? 1 : 0);
 

@@ -29,10 +29,18 @@ cmake --build --preset mac
 ./build/mac/museum
 ```
 
+### Linux
+
+```bash
+cmake --preset linux                    # or linux-debug
+cmake --build --preset linux
+./build/linux/museum
+```
+
 ### Tests
 
 ```bash
-ctest --preset mac        # or: ctest --preset windows   (CPU tests: layout, BVH traversal, gallery)
+ctest --preset linux      # or: ctest --preset mac / ctest --preset windows
 python3 tools/check_shaders.py   # GLSL 410 validation, needs glslangValidator
 ```
 

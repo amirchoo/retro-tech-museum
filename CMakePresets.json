@@ -42,6 +42,30 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug"
       }
+    },
+    {
+      "name": "linux",
+      "displayName": "Linux (Makefiles, Release)",
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/linux",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "GLFW_BUILD_X11": "OFF"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      }
+    },
+    {
+      "name": "linux-debug",
+      "inherits": "linux",
+      "displayName": "Linux (Makefiles, Debug)",
+      "binaryDir": "${sourceDir}/build/linux-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
     }
   ],
   "buildPresets": [
@@ -64,6 +88,16 @@
       "name": "mac-debug",
       "configurePreset": "mac-debug",
       "jobs": 8
+    },
+    {
+      "name": "linux",
+      "configurePreset": "linux",
+      "jobs": 8
+    },
+    {
+      "name": "linux-debug",
+      "configurePreset": "linux-debug",
+      "jobs": 8
     }
   ],
   "testPresets": [
@@ -78,6 +112,13 @@
     {
       "name": "mac",
       "configurePreset": "mac",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux",
+      "configurePreset": "linux",
       "output": {
         "outputOnFailure": true
       }
