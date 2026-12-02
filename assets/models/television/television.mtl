@@ -1,0 +1,12 @@
+newmtl m00_Television_01
+Kd 1 1 1
+Pr 0.552786
+Pm 1
+Ni 1.45
+Ke 0 0 0
+Tr 0
+map_Kd Television_01_diff.jpg
+map_Pr Television_01_roughness.png
+map_Pm Television_01_metallic.png
+norm Television_01_nor_gl.png
+

@@ -1,0 +1,12 @@
+newmtl m00_DefaultMaterial
+Kd 1 1 1
+Pr 0.5
+Pm 0
+Ni 1.5
+Ke 0 0 0
+Tr 0
+map_Kd DefaultMaterial_albedo.jpg
+map_Pr DefaultMaterial_roughness.png
+map_Pm DefaultMaterial_metallic.png
+norm DefaultMaterial_normal.png
+

@@ -1,0 +1,93 @@
+newmtl m00_17_Default
+Kd 1 1 1
+Pr 0.524317
+Pm 1
+Ni 1.5
+Ke 0 0 0
+Tr 0
+map_Kd Typewriter_OK_diffuse-color.jpg
+
+newmtl m01_Material_51
+Kd 0.588 0.588 0.588
+Pr 0.858579
+Pm 1
+Ni 1.5
+Ke 0 0 0
+Tr 0
+
+newmtl m02_Metal_Chrome
+Kd 0.439216 0.439216 0.439216
+Pr 0.8
+Pm 1
+Ni 1.5
+Ke 0 0 0
+Tr 0
+map_Pm Lakerem.png
+
+newmtl m05_Royal_typewriter_Buttons
+Kd 1 1 1
+Pr 0
+Pm 1
+Ni 1.5
+Ke 0 0 0
+Tr 0
+map_Kd Royal_typewriter_buttons.jpg
+
+newmtl m06_Royal_typewriter_Label
+Kd 1 1 1
+Pr 0
+Pm 1
+Ni 1.5
+Ke 0 0 0
+Tr 0
+map_Kd DDgilau.jpg
+
+newmtl m07_Royal_typewriter_Measure
+Kd 0.091577 0.018315 0.018315
+Pr 0
+Pm 1
+Ni 1.5
+Ke 0 0 0
+Tr 0
+
+newmtl m08_Royal_typewriter_Metal_black
+Kd 0.061069 0.061069 0.061069
+Pr 0
+Pm 1
+Ni 1.5
+Ke 0 0 0
+Tr 0
+
+newmtl m09_Royal_typewriter_Paper
+Kd 1 1 1
+Pr 0
+Pm 1
+Ni 1.5
+Ke 0 0 0
+Tr 0
+map_Kd Royal_typewriter_paper.jpg
+
+newmtl m10_Royal_typewriter_Plastic
+Kd 0.286515 0.261106 0.153904
+Pr 0
+Pm 1
+Ni 1.5
+Ke 0 0 0
+Tr 0
+
+newmtl m11_Royal_typewriter_Rubber
+Kd 0.091294 0.091949 0.080894
+Pr 0
+Pm 1
+Ni 1.5
+Ke 0 0 0
+Tr 0
+
+newmtl m12_Royal_typewriter_Tape
+Kd 0.1616 0.144322 0.224534
+Pr 0
+Pm 1
+Ni 1.5
+Ke 0 0 0
+Tr 0
+

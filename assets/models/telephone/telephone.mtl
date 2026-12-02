@@ -1,0 +1,25 @@
+newmtl m00_vintage_telephone_wall_clock
+Kd 1 1 1
+Pr 0.5
+Pm 0
+Ni 1.5
+Ke 0 0 0
+Tr 0
+map_Kd vintage_telephone_wall_clock_diff.jpg
+map_Pr vintage_telephone_wall_clock_rough.png
+map_Pm vintage_telephone_wall_clock_metal.png
+norm vintage_telephone_wall_clock_nor_gl.png
+
+newmtl m01_vintage_telephone_wall_clock_glass
+Kd 1 1 1
+Pr 0.5
+Pm 0
+Ni 1.5
+Ke 0 0 0
+Tr 0.85
+map_Kd vintage_telephone_wall_clock_diff.jpg
+map_Pr vintage_telephone_wall_clock_rough.png
+map_Pm vintage_telephone_wall_clock_metal.png
+norm vintage_telephone_wall_clock_nor_gl.png
+map_d vintage_telephone_wall_clock_alpha.png
+

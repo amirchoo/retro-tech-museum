@@ -2,8 +2,10 @@
 #include "geometry/obj_loader.h"
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 namespace rtm {
@@ -31,7 +33,10 @@ namespace {
 
 // Appends a box as a new submesh. inward = normals point into the box (room shell).
 // faceMask bit order: +Z, -Z, +X, -X, +Y, -Y.
-void addBox(Mesh& mesh, glm::vec3 mn, glm::vec3 mx, bool inward, int material, unsigned faceMask = 0x3F) {
+// tileMetres > 0: UVs are in world metres / tileMetres (textures repeat at real size)
+// and tangents are filled for normal mapping. 0 = one 0..1 UV square per face.
+void addBox(Mesh& mesh, glm::vec3 mn, glm::vec3 mx, bool inward, int material, unsigned faceMask = 0x3F,
+            float tileMetres = 0.0f) {
     const glm::vec3 c[8] = {
         {mn.x, mn.y, mn.z}, {mx.x, mn.y, mn.z}, {mx.x, mx.y, mn.z}, {mn.x, mx.y, mn.z},
         {mn.x, mn.y, mx.z}, {mx.x, mn.y, mx.z}, {mx.x, mx.y, mx.z}, {mn.x, mx.y, mx.z},
@@ -51,11 +56,23 @@ void addBox(Mesh& mesh, glm::vec3 mn, glm::vec3 mx, bool inward, int material, u
         const Face& face = faces[f];
         const uint32_t base = static_cast<uint32_t>(mesh.vertices.size());
         const int ids[4] = {face.a, face.b, face.cc, face.d};
+        const glm::vec3 n = inward ? -face.n : face.n;
+        const glm::vec3 uDir = c[face.b] - c[face.a];  // uv (0,0) -> (1,0)
+        const glm::vec3 vDir = c[face.d] - c[face.a];  // uv (0,0) -> (0,1)
+        const glm::vec2 uvScale = tileMetres > 0.0f
+            ? glm::vec2(glm::length(uDir), glm::length(vDir)) / tileMetres
+            : glm::vec2(1.0f);
+        glm::vec4 tangent(0.0f);
+        if (tileMetres > 0.0f) {
+            const glm::vec3 t = glm::normalize(uDir);
+            tangent = glm::vec4(t, glm::dot(glm::cross(n, t), vDir) < 0.0f ? -1.0f : 1.0f);
+        }
         for (int i = 0; i < 4; ++i) {
             Vertex v;
             v.position = c[ids[i]];
-            v.normal = inward ? -face.n : face.n;
-            v.uv = uv[i];
+            v.normal = n;
+            v.uv = uv[i] * uvScale;
+            v.tangent = tangent;
             mesh.vertices.push_back(v);
         }
         if (!inward) mesh.indices.insert(mesh.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
@@ -63,6 +80,88 @@ void addBox(Mesh& mesh, glm::vec3 mn, glm::vec3 mx, bool inward, int material, u
     }
     sm.indexCount = static_cast<uint32_t>(mesh.indices.size()) - sm.firstIndex;
     mesh.submeshes.push_back(sm);
+}
+
+// Appends one quad (two triangles) with a shared normal/tangent. Winding is fixed up so the
+// front face always agrees with n (CCW front faces).
+void pushQuad(Mesh& mesh, const glm::vec3 p[4], const glm::vec2 uv[4], glm::vec3 n, glm::vec4 tangent) {
+    const uint32_t base = static_cast<uint32_t>(mesh.vertices.size());
+    for (int i = 0; i < 4; ++i) {
+        Vertex v;
+        v.position = p[i];
+        v.normal = n;
+        v.uv = uv[i];
+        v.tangent = tangent;
+        mesh.vertices.push_back(v);
+    }
+    if (glm::dot(glm::cross(p[1] - p[0], p[2] - p[0]), n) >= 0.0f)
+        mesh.indices.insert(mesh.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+    else
+        mesh.indices.insert(mesh.indices.end(), {base, base + 2, base + 1, base, base + 3, base + 2});
+}
+
+// Appends a regular n-sided prism (optionally tapered) centred on the Y axis, flat sides facing
+// +-X and +-Z. Apothem = centre-to-flat distance. Sides and top are separate submeshes so they
+// can use different materials; no bottom face (everything sits on something). UVs are in metres
+// divided by the tile size, with tangents for normal maps.
+void addPrism(Mesh& mesh, int sides, float y0, float y1, float apothem0, float apothem1,
+              int sideMat, float sideTile, int topMat, float topTile) {
+    const float pi = glm::pi<float>();
+    const float toCorner = 1.0f / std::cos(pi / static_cast<float>(sides));
+    auto corner = [&](int i, float apothem, float y) {
+        const float a = 2.0f * pi * static_cast<float>(i) / static_cast<float>(sides) + pi / static_cast<float>(sides);
+        return glm::vec3(std::cos(a) * apothem * toCorner, y, std::sin(a) * apothem * toCorner);
+    };
+
+    SubMesh side;
+    side.firstIndex = static_cast<uint32_t>(mesh.indices.size());
+    side.material = sideMat;
+    for (int i = 0; i < sides; ++i) {
+        const glm::vec3 b0 = corner(i, apothem0, y0), b1 = corner(i + 1, apothem0, y0);
+        const glm::vec3 t0 = corner(i, apothem1, y1), t1 = corner(i + 1, apothem1, y1);
+        const glm::vec3 along = b1 - b0;
+        const glm::vec3 up = 0.5f * ((t0 + t1) - (b0 + b1));
+        glm::vec3 n = glm::normalize(glm::cross(along, up));
+        const glm::vec3 mid = 0.5f * (b0 + b1);
+        if (glm::dot(n, glm::vec3(mid.x, 0.0f, mid.z)) < 0.0f) n = -n;
+        const glm::vec3 t = glm::normalize(along);
+        const glm::vec4 tangent(t, glm::dot(glm::cross(n, t), up) < 0.0f ? -1.0f : 1.0f);
+
+        // u runs around the perimeter, v up the (slanted) face; top edge centred on the bottom one.
+        const float eBottom = glm::length(along), eTop = glm::length(t1 - t0);
+        const float u0 = static_cast<float>(i) * eBottom, uMid = u0 + 0.5f * eBottom;
+        const float v1 = glm::length(up);
+        const glm::vec3 p[4] = {b0, b1, t1, t0};
+        const glm::vec2 uv[4] = {
+            glm::vec2(u0, 0.0f) / sideTile, glm::vec2(u0 + eBottom, 0.0f) / sideTile,
+            glm::vec2(uMid + 0.5f * eTop, v1) / sideTile, glm::vec2(uMid - 0.5f * eTop, v1) / sideTile,
+        };
+        pushQuad(mesh, p, uv, n, tangent);
+    }
+    side.indexCount = static_cast<uint32_t>(mesh.indices.size()) - side.firstIndex;
+    mesh.submeshes.push_back(side);
+
+    // Top: triangle fan. uv = (x, -z) / tile, so tangent +X with w = +1 for normal +Y.
+    SubMesh top;
+    top.firstIndex = static_cast<uint32_t>(mesh.indices.size());
+    top.material = topMat;
+    const uint32_t centre = static_cast<uint32_t>(mesh.vertices.size());
+    for (int i = -1; i < sides; ++i) {
+        Vertex v;
+        v.position = i < 0 ? glm::vec3(0.0f, y1, 0.0f) : corner(i, apothem1, y1);
+        v.normal = {0.0f, 1.0f, 0.0f};
+        v.uv = glm::vec2(v.position.x, -v.position.z) / topTile;
+        v.tangent = {1.0f, 0.0f, 0.0f, 1.0f};
+        mesh.vertices.push_back(v);
+    }
+    for (int i = 0; i < sides; ++i) {
+        const uint32_t a = centre + 1 + static_cast<uint32_t>(i);
+        const uint32_t b = centre + 1 + static_cast<uint32_t>((i + 1) % sides);
+        // Corners go +X -> +Z (clockwise seen from above), so CCW-from-above is centre, b, a.
+        mesh.indices.insert(mesh.indices.end(), {centre, b, a});
+    }
+    top.indexCount = static_cast<uint32_t>(mesh.indices.size()) - top.firstIndex;
+    mesh.submeshes.push_back(top);
 }
 
 int addMaterial(Scene& s, const char* name, glm::vec3 color, float roughness, float metallic = 0.0f) {
@@ -75,6 +174,22 @@ int addMaterial(Scene& s, const char* name, glm::vec3 color, float roughness, fl
     return static_cast<int>(s.materials.size() - 1);
 }
 
+int addTexture(Scene& s, const std::string& path) {
+    s.texturePaths.push_back(path);
+    return static_cast<int>(s.texturePaths.size() - 1);
+}
+
+// Poly Haven 1K set: textures/<id>/<id>_{diff,rough,nor_gl}_1k.jpg.
+// tint multiplies the texture (raster) and its average colour (tracer); 1 = as scanned.
+int addTexturedMaterial(Scene& s, const char* name, const std::string& id, glm::vec3 tint = glm::vec3(1.0f)) {
+    const std::string dir = "textures/" + id + "/" + id;
+    const int m = addMaterial(s, name, tint, 0.6f);
+    s.materials[m].baseColorTex = addTexture(s, dir + "_diff_1k.jpg");
+    s.materials[m].roughnessTex = addTexture(s, dir + "_rough_1k.jpg");
+    s.materials[m].normalTex    = addTexture(s, dir + "_nor_gl_1k.jpg");
+    return m;
+}
+
 int addMesh(Scene& s, Mesh m) {
     m.computeBounds();
     s.meshes.push_back(std::move(m));
@@ -85,25 +200,45 @@ int addMesh(Scene& s, Mesh m) {
 
 Scene makeGallery() {
     Scene s;
-    const int floorMat    = addMaterial(s, "floor", {0.30f, 0.24f, 0.18f}, 0.6f);
-    const int wallMat     = addMaterial(s, "wall", {0.62f, 0.56f, 0.48f}, 0.9f);
-    const int pedestalMat = addMaterial(s, "pedestal", {0.85f, 0.82f, 0.75f}, 0.7f);
+    // Tile sizes are the scanned real-world sizes from Poly Haven (see docs/CREDITS.md).
+    constexpr float kFloorTile = 3.4f;
+    constexpr float kWallTile = 2.1f;
+    constexpr float kCeilingTile = 1.5f;
+    constexpr float kVeneerTile = 1.0f;
+    constexpr float kVelvetTile = 0.28f;
+    // Palette: one warm hue family (~25-30 deg) in three value steps - dark walnut walls,
+    // honey parquet floor, lightest plank ceiling. The panel scan is a saturated red
+    // mahogany (hue 16), so its tint pulls it toward brown and lifts it a little.
+    const int floorMat    = addTexturedMaterial(s, "floor: herringbone parquet", "herringbone_parquet");
+    const int wallMat     = addTexturedMaterial(s, "wall: wooden panels", "wooden_panels", {1.35f, 2.8f, 3.1f});
+    const int ceilingMat  = addTexturedMaterial(s, "ceiling: wood planks", "wood_planks", glm::vec3(1.35f));
+    const int lacquerMat  = addTexturedMaterial(s, "pedestal: black lacquer", "flamed_black_veneer");
+    const int velvetMat   = addTexturedMaterial(s, "pedestal: red velvet", "velour_velvet");
+    const int brassMat    = addMaterial(s, "pedestal: brass trim", {0.91f, 0.74f, 0.42f}, 0.3f, 1.0f);
     const int bodyMat     = addMaterial(s, "placeholder body", {0.12f, 0.35f, 0.40f}, 0.4f);
     const int frontMat    = addMaterial(s, "placeholder front", {0.80f, 0.45f, 0.15f}, 0.3f, 1.0f);
 
-    // Hallway shell (floor separate so it gets its own material).
+    // Hallway shell: floor (-Y), four walls (+-Z, +-X) and ceiling (+Y) each get their own material.
     Mesh hall;
     hall.name = "hallway";
     const glm::vec3 hmin(-kHallHalfWidth, 0.0f, -kHallHalfLength), hmax(kHallHalfWidth, kHallHeight, kHallHalfLength);
-    addBox(hall, hmin, hmax, true, floorMat, 1u << 5);
-    addBox(hall, hmin, hmax, true, wallMat, 0x1F);
+    addBox(hall, hmin, hmax, true, floorMat, 1u << 5, kFloorTile);
+    addBox(hall, hmin, hmax, true, wallMat, 0x0F, kWallTile);
+    addBox(hall, hmin, hmax, true, ceilingMat, 1u << 4, kCeilingTile);
     s.instances.push_back({"hallway", addMesh(s, std::move(hall)), {}, false});
 
-    // One shared pedestal mesh, origin at bottom centre.
+    // One shared pedestal mesh, origin at bottom centre: an Art Deco stepped octagon.
+    // Black lacquer plinth -> brass band -> tapered lacquer shaft -> brass collar -> cap with a
+    // red velvet top. The cap is kPedestalSize across the flats and its top is at kPedestalHeight.
     Mesh ped;
     ped.name = "pedestal";
-    const float h = kPedestalSize * 0.5f;
-    addBox(ped, {-h, 0.0f, -h}, {h, kPedestalHeight, h}, false, pedestalMat);
+    const float cap = kPedestalSize * 0.5f;  // apothem
+    const float top = kPedestalHeight;
+    addPrism(ped, 8, 0.00f,        0.08f,        cap + 0.03f, cap + 0.03f, lacquerMat, kVeneerTile, lacquerMat, kVeneerTile);
+    addPrism(ped, 8, 0.08f,        0.11f,        cap - 0.04f, cap - 0.04f, brassMat,   1.0f,        brassMat,   1.0f);
+    addPrism(ped, 8, 0.11f,        top - 0.12f,  cap - 0.07f, cap - 0.09f, lacquerMat, kVeneerTile, lacquerMat, kVeneerTile);
+    addPrism(ped, 8, top - 0.12f,  top - 0.09f,  cap - 0.03f, cap - 0.03f, brassMat,   1.0f,        brassMat,   1.0f);
+    addPrism(ped, 8, top - 0.09f,  top,          cap,         cap,         lacquerMat, kVeneerTile, velvetMat,  kVelvetTile);
     const int pedMesh = addMesh(s, std::move(ped));
 
     for (const ExhibitSlot& slot : kExhibits) {

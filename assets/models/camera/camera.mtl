@@ -1,0 +1,44 @@
+newmtl m00_Camera_01_body
+Kd 1 1 1
+Pr 0.5
+Pm 0
+Ni 1.45
+Ke 0 0 0
+Tr 0
+map_Kd Camera_01_body_diff.jpg
+map_Pr Camera_01_body_roughness.png
+map_Pm Camera_01_body_metallic.png
+norm Camera_01_body_nor_gl.png
+
+newmtl m01_Camera_01_lens
+Kd 0.8 0.8 0.8
+Pr 0
+Pm 0
+Ni 1.45
+Ke 0 0 0
+Tr 1
+
+newmtl m02_Camera_01_lens_body
+Kd 1 1 1
+Pr 0.5
+Pm 0
+Ni 1.45
+Ke 0 0 0
+Tr 0
+map_Kd Camera_01_lens_body_diff.jpg
+map_Pr Camera_01_lens_body_roughness.png
+map_Pm Camera_01_lens_body_metallic.png
+norm Camera_01_lens_body_nor_gl.png
+
+newmtl m03_Camera_01_strap
+Kd 1 1 1
+Pr 0.5
+Pm 0
+Ni 1.45
+Ke 0 0 0
+Tr 0
+map_Kd Camera_01_strap_diff.jpg
+map_Pr Camera_01_strap_roughness.png
+map_Pm Camera_01_strap_metallic.png
+norm Camera_01_strap_nor_gl.png
+

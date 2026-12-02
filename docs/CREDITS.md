@@ -11,3 +11,15 @@
 | Vintage radio transceiver | Vintage Radio Transceiver | Mateusz Sadek | CC0 | https://polyhaven.com/a/vintage_radio_transceiver | Replaces the supplied Tube Radio, which has no listed download license. |
 
 The models were converted to triangulated OBJ/MTL in Blender 4.5 with Y up and −Z forward. Material maps are stored alongside the model as PNG or JPG at up to 1K. The arcade and typewriter were converted from Collada and FBX respectively. The Creative Commons assets retain the attribution and license terms listed above.
+
+## Textures
+
+| Used for | Asset | Author | Licence | Source | Status |
+|---|---|---|---|---|---|
+| Hallway floor | Herringbone Parquet | Sergej Majboroda (photo), Jenelle van Heerden (processing) | CC0 | https://polyhaven.com/a/herringbone_parquet | ok |
+| Hallway walls | Wooden Panels | Dimitrios Savva | CC0 | https://polyhaven.com/a/wooden_panels | ok |
+| Hallway ceiling | Wood Planks | Amal Kumar | CC0 | https://polyhaven.com/a/wood_planks | ok |
+| Pedestal body | Flamed Black Veneer | Jenelle van Heerden | CC0 | https://polyhaven.com/a/flamed_black_veneer | ok |
+| Pedestal top | Velour Velvet | colormass (photo), Rico Cilliers (processing) | CC0 | https://polyhaven.com/a/velour_velvet | ok |
+
+1K JPG diffuse, roughness and OpenGL normal maps, stored in `assets/textures/<id>/`. They tile at the scanned real-world size (3.4 m parquet, 2.1 m panels, 1.5 m ceiling planks, 1 m veneer, 0.28 m velvet).

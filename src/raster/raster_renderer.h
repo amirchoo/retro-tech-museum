@@ -15,10 +15,18 @@ namespace rtm {
 class RasterRenderer {
 public:
     RasterRenderer();
+    ~RasterRenderer();
+
+    RasterRenderer(const RasterRenderer&) = delete;
+    RasterRenderer& operator=(const RasterRenderer&) = delete;
 
     bool ok() const { return shader_.ok(); }
 
     bool reloadShaders();
+
+    // Re-capture the environment cubemap before the next frame. Call when the scene, its
+    // instances or materials change. Light changes are detected automatically.
+    void invalidateEnvironment() { envDirty_ = true; }
 
     void render(const Scene& scene,
                 const std::vector<GpuMesh>& meshes,
@@ -33,8 +41,22 @@ public:
     }
 
 private:
+    // Renders the scene from the centre of its bounds into envCube_ (linear HDR, mipmapped).
+    void captureEnvironment(const Scene& scene, const std::vector<GpuMesh>& meshes, const SpotLight& light);
+    void projectEnvironmentToSh();
+    void drawScene(const Scene& scene, const std::vector<GpuMesh>& meshes);
+
     Shader shader_;
     TextureCache textures_;
+
+    // Environment probe: one cubemap captured at the scene centre, box-projected onto the
+    // scene bounds in the shader (the hallway is a box, so reflections line up with the walls).
+    GLuint envCube_ = 0, envFbo_ = 0, envDepth_ = 0;
+    int envMaxLod_ = 0;
+    bool envDirty_ = true;
+    SpotLight envLight_;
+    glm::vec3 envProbePos_{0.0f}, envBoxMin_{0.0f}, envBoxMax_{0.0f};
+    glm::vec3 envSh_[9] = {};  // order-2 SH of the probe radiance, for diffuse irradiance
 };
 
 }  // namespace rtm

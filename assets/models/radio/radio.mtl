@@ -1,0 +1,24 @@
+newmtl m00_vintage_radio_transceiver
+Kd 1 1 1
+Pr 0.5
+Pm 0
+Ni 1.5
+Ke 0 0 0
+Tr 0
+map_Kd vintage_radio_transceiver_diff_1k.jpg
+map_Pr vintage_radio_transceiver_rough_1k.png
+map_Pm vintage_radio_transceiver_metal_1k.png
+norm vintage_radio_transceiver_nor_gl_1k.png
+
+newmtl m01_vintage_radio_transceiver_accessories
+Kd 1 1 1
+Pr 0.5
+Pm 0
+Ni 1.5
+Ke 0 0 0
+Tr 0
+map_Kd vintage_radio_transceiver_accessories_diff_1k.jpg
+map_Pr vintage_radio_transceiver_accessories_rough_1k.png
+map_Pm vintage_radio_transceiver_accessories_metal_1k.png
+norm vintage_radio_transceiver_accessories_nor_gl_1k.png
+

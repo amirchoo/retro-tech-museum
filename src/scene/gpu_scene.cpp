@@ -2,7 +2,14 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstdio>
+#include <string>
+#include <unordered_map>
+
+#include <stb_image.h>
+
+#include "core/shader.h"  // assetPath
 
 namespace rtm {
 
@@ -18,6 +25,39 @@ void appendNodes(std::vector<glm::vec4>& texels, const std::vector<BvhNode>& nod
         texels.emplace_back(n.bounds.min, asF(n.leftOrFirst));
         texels.emplace_back(n.bounds.max, asF(n.count));
     }
+}
+
+float srgbToLinear(float c) {
+    return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+}
+
+// The tracer cannot sample textures yet (see GPU_LAYOUT.md section 3). Until it can, a material
+// with a base colour map is traced with baseColor * the map's average linear colour, so the
+// flat tracer colour roughly matches raster. Missing/unreadable file -> 1 (baseColor unchanged).
+// TODO: remove once the tracer samples baseColorTex.
+glm::vec3 averageTextureColor(const std::string& relativePath) {
+    static std::unordered_map<std::string, glm::vec3> cache;
+    const auto found = cache.find(relativePath);
+    if (found != cache.end()) return found->second;
+
+    glm::vec3 avg(1.0f);
+    int w = 0, h = 0, ch = 0;
+    unsigned char* px = stbi_load(assetPath(relativePath).c_str(), &w, &h, &ch, 3);
+    if (px != nullptr && w > 0 && h > 0) {
+        glm::dvec3 sum(0.0);
+        const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
+        for (size_t i = 0; i < n; ++i)
+            for (int k = 0; k < 3; ++k) sum[k] += srgbToLinear(px[i * 3 + k] / 255.0f);
+        avg = glm::vec3(sum / static_cast<double>(n));
+    }
+    if (px != nullptr) stbi_image_free(px);
+    cache.emplace(relativePath, avg);
+    return avg;
+}
+
+glm::vec3 tracerBaseColor(const Scene& scene, const Material& m) {
+    if (m.baseColorTex < 0 || static_cast<size_t>(m.baseColorTex) >= scene.texturePaths.size()) return m.baseColor;
+    return m.baseColor * averageTextureColor(scene.texturePaths[static_cast<size_t>(m.baseColorTex)]);
 }
 
 glm::vec3 triVertex(const std::vector<glm::vec4>& tris, const std::vector<glm::vec4>& pos, uint32_t t, int k) {
@@ -65,7 +105,7 @@ GpuSceneData packScene(const Scene& scene) {
     appendNodes(d.blasNodes, blas);
 
     for (const Material& m : scene.materials) {
-        d.materials.emplace_back(m.baseColor, m.metallic);
+        d.materials.emplace_back(tracerBaseColor(scene, m), m.metallic);
         d.materials.emplace_back(m.emission, m.roughness);
         d.materials.emplace_back(m.ior, m.transmission, static_cast<float>(m.baseColorTex),
                                  static_cast<float>(m.normalTex));

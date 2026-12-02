@@ -29,6 +29,46 @@ uniform bool uHasMetallicMap;
 uniform bool uHasNormalMap;
 uniform bool uHasAlphaMask;
 
+// Environment probe (captured room cubemap). uOutputLinear = capture pass: write HDR radiance.
+uniform samplerCube uEnvMap;
+uniform bool uHasEnvMap;
+uniform bool uOutputLinear;
+uniform vec3 uEnvProbePos;
+uniform vec3 uEnvBoxMin;
+uniform vec3 uEnvBoxMax;
+uniform float uEnvMaxLod;
+uniform vec3 uEnvSh[9];  // order-2 SH of the probe radiance
+
+// Cosine-convolved SH irradiance / PI = the radiance a white Lambertian surface reflects.
+vec3 shDiffuse(vec3 n) {
+    const float c1 = 0.429043, c2 = 0.511664, c3 = 0.743125, c4 = 0.886227, c5 = 0.247708;
+    vec3 e = c4 * uEnvSh[0]
+           + 2.0 * c2 * (uEnvSh[1] * n.y + uEnvSh[2] * n.z + uEnvSh[3] * n.x)
+           + c3 * uEnvSh[6] * n.z * n.z - c5 * uEnvSh[6]
+           + 2.0 * c1 * (uEnvSh[4] * n.x * n.y + uEnvSh[5] * n.y * n.z + uEnvSh[7] * n.x * n.z)
+           + c1 * uEnvSh[8] * (n.x * n.x - n.y * n.y);
+    return max(e, vec3(0.0)) / PI;
+}
+
+// Parallax correction: intersect the ray with the probe box and look up the hit direction
+// from the probe, so reflections of a box room land on the right walls.
+vec3 boxProject(vec3 position, vec3 dir) {
+    vec3 safeDir = mix(dir, vec3(1e-5), lessThan(abs(dir), vec3(1e-5)));
+    vec3 tMax = max((uEnvBoxMax - position) / safeDir, (uEnvBoxMin - position) / safeDir);
+    float t = min(min(tMax.x, tMax.y), tMax.z);
+    return t > 0.0 ? position + dir * t - uEnvProbePos : dir;
+}
+
+// Karis' analytic fit of the split-sum environment BRDF (no lookup texture).
+vec3 envBrdfApprox(vec3 f0, float roughness, float noV) {
+    const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
+    const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
+    vec4 r = roughness * c0 + c1;
+    float a004 = min(r.x * r.x, exp2(-9.28 * noV)) * r.x + r.y;
+    vec2 ab = vec2(-1.04, 1.04) * a004 + r.zw;
+    return f0 * ab.x + ab.y;
+}
+
 out vec4 fragColor;
 
 void main() {
@@ -54,6 +94,19 @@ void main() {
     if (uHasRoughnessMap) roughness = texture(uRoughnessMap, vUV).r;
     if (uHasMetallicMap) metallic = texture(uMetallicMap, vUV).r;
     vec3 f = evaluatePbr(baseColor, metallic, roughness, n, V, L);
-    vec3 color = baseColor * uAmbient + f * max(dot(n, L), 0.0) * pointLightIrradiance(vWorldPos) + uEmission;
-    fragColor = vec4(displayColor(color, uExposure), 1.0);
+    vec3 direct = f * max(dot(n, L), 0.0) * pointLightIrradiance(vWorldPos);
+    vec3 ambient = baseColor * uAmbient;
+    if (uHasEnvMap) {
+        // Diffuse: SH irradiance from the probe (one bounce of the room's light).
+        // Specular: blur level grows with roughness; brass and glossy wood pick up the room.
+        float noV = clamp(dot(n, V), 1e-4, 1.0);
+        vec3 f0 = mix(vec3(0.04), baseColor, metallic);
+        vec3 irradiance = shDiffuse(n);
+        vec3 R = boxProject(vWorldPos, reflect(-V, n));
+        vec3 prefiltered = textureLod(uEnvMap, R, roughness * (uEnvMaxLod - 1.0)).rgb;
+        vec3 specularWeight = envBrdfApprox(f0, roughness, noV);
+        ambient = (1.0 - metallic) * baseColor * irradiance + prefiltered * specularWeight;
+    }
+    vec3 color = ambient + direct + uEmission;
+    fragColor = uOutputLinear ? vec4(color, 1.0) : vec4(displayColor(color, uExposure), 1.0);
 }

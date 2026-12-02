@@ -1,0 +1,24 @@
+newmtl m00_boombox
+Kd 1 1 1
+Pr 0.5
+Pm 0
+Ni 1.45
+Ke 0 0 0
+Tr 0
+map_Kd boombox_diff.jpg
+map_Pr boombox_rough.png
+map_Pm boombox_metal.png
+norm boombox_nor_gl.png
+
+newmtl m01_boombox_speakers
+Kd 1 1 1
+Pr 0.5
+Pm 0
+Ni 1.45
+Ke 0 0 0
+Tr 0
+map_Kd boombox_speakers_diff.png
+map_Pr boombox_speakers_rough.png
+map_Pm boombox_speakers_metal.png
+map_d m01_boombox_speakers_mask.png
+

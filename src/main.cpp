@@ -266,6 +266,7 @@ int main(int argc, char** argv) {
                 gpuMeshes.clear();
                 for (const rtm::Mesh& mesh : scene.meshes) gpuMeshes.emplace_back(mesh);
                 rebuildTraceScene();
+                rasterRenderer.invalidateEnvironment();
                 syncExhibitYaw();
                 camera.position = {0.0f, 1.6f, 6.0f};
                 camera.yaw = -90.0f;
@@ -298,6 +299,7 @@ int main(int argc, char** argv) {
                 if (moved) {
                     traceScene.instances = scene.instances;
                     gpuScene.updateInstances(traceScene);
+                    rasterRenderer.invalidateEnvironment();
                     tracer.reset();
                 }
             }
