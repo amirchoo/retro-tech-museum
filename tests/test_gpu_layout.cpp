@@ -262,6 +262,107 @@ TEST(traversal_matches_brute_force) {
     CHECK(mismatches == 0);
 }
 
+// Max depth of a BVH node array (root = depth 0).
+int bvhDepth(const std::vector<BvhNode>& nodes, uint32_t root) {
+    int maxDepth = 0;
+    std::vector<std::pair<uint32_t, int>> stack{{root, 0}};
+    while (!stack.empty()) {
+        const auto [n, depth] = stack.back();
+        stack.pop_back();
+        maxDepth = std::max(maxDepth, depth);
+        if (nodes[n].count == 0) {
+            stack.push_back({nodes[n].leftOrFirst, depth + 1});
+            stack.push_back({nodes[n].leftOrFirst + 1, depth + 1});
+        }
+    }
+    return maxDepth;
+}
+
+// Builds a BLAS over `tris` (with a dummy mesh in front, so indices are absolute) and checks
+// invariants, depth, and that traversal finds exactly the brute-force closest hit.
+void checkBlasOnSoup(std::vector<glm::vec4> verts, int triCount, std::mt19937& rng) {
+    std::vector<glm::vec4> triangles;
+    triangles.emplace_back(0, 1, 2, 0);  // another mesh's triangle: must stay untouched
+    for (int t = 0; t < triCount; ++t)
+        triangles.emplace_back(3 + 3 * t, 4 + 3 * t, 5 + 3 * t, 0);
+    const std::vector<glm::vec4> before = triangles;
+
+    std::vector<BvhNode> nodes;
+    nodes.emplace_back();  // pretend another mesh's root came first: indices must be absolute
+    const uint32_t root = buildBlas(nodes, triangles, verts, 1, static_cast<uint32_t>(triCount));
+    CHECK(root == 1);
+    CHECK(triangles[0] == before[0]);
+    CHECK(bvhDepth(nodes, root) < 32);  // RTM_STACK_SIZE in scene_access.glsl
+
+    std::vector<glm::vec4> texels;
+    for (const BvhNode& n : nodes) {
+        texels.emplace_back(n.bounds.min, static_cast<float>(n.leftOrFirst));
+        texels.emplace_back(n.bounds.max, static_cast<float>(n.count));
+    }
+    CHECK(validateBvh(texels, static_cast<int>(root), 1, static_cast<uint32_t>(triCount), [&](uint32_t t) {
+        AABB b;
+        for (int k = 0; k < 3; ++k) b.grow(glm::vec3(verts[static_cast<size_t>(triangles[t][k])]));
+        return b;
+    }));
+
+    std::uniform_real_distribution<float> U(-1.0f, 1.0f);
+    int mismatches = 0;
+    for (int i = 0; i < 2000; ++i) {
+        const glm::vec3 o(U(rng) * 3.0f, U(rng) * 3.0f, U(rng) * 3.0f);
+        const glm::vec3 d = glm::normalize(glm::vec3(U(rng), U(rng), U(rng)) + glm::vec3(1e-3f));
+        Hit bvh;
+        traverse(texels, static_cast<int>(root), o, d, bvh, [&](int first, int count) {
+            for (int t = first; t < first + count; ++t) {
+                float tt;
+                const glm::vec4 tri = triangles[static_cast<size_t>(t)];
+                if (intersectTri(o, d, verts[I(tri.x)], verts[I(tri.y)], verts[I(tri.z)], bvh.t, tt)) bvh.t = tt;
+            }
+        });
+        float brute = kInf;
+        for (int t = 1; t <= triCount; ++t) {
+            float tt;
+            const glm::vec4 tri = before[static_cast<size_t>(t)];
+            if (intersectTri(o, d, verts[I(tri.x)], verts[I(tri.y)], verts[I(tri.z)], brute, tt)) brute = tt;
+        }
+        if (std::abs(bvh.t - brute) > 1e-4f * std::max(1.0f, brute)) ++mismatches;
+    }
+    CHECK(mismatches == 0);
+}
+
+TEST(sah_blas_random_soup) {
+    std::mt19937 rng(42);
+    std::uniform_real_distribution<float> U(-2.0f, 2.0f), S(-0.05f, 0.05f);
+    const int kTris = 20000;
+    std::vector<glm::vec4> verts(3);  // dummy mesh's vertices
+    for (int t = 0; t < kTris; ++t) {
+        const glm::vec3 c(U(rng), U(rng), U(rng));
+        for (int k = 0; k < 3; ++k) verts.emplace_back(c + glm::vec3(S(rng), S(rng), S(rng)), 0.0f);
+    }
+    checkBlasOnSoup(verts, kTris, rng);
+}
+
+TEST(sah_blas_degenerate_inputs) {
+    std::mt19937 rng(7);
+    // 300 identical triangles: no split plane exists, must still be a valid (big) leaf.
+    std::vector<glm::vec4> same(3);
+    for (int t = 0; t < 300; ++t) {
+        same.emplace_back(0.0f, 0.0f, 0.0f, 0.0f);
+        same.emplace_back(1.0f, 0.0f, 0.0f, 0.0f);
+        same.emplace_back(0.0f, 1.0f, 0.0f, 0.0f);
+    }
+    checkBlasOnSoup(same, 300, rng);
+    // A long thin strip along X (deep tree on one axis) + a single triangle.
+    std::vector<glm::vec4> strip(3);
+    for (int t = 0; t < 5000; ++t) {
+        const float x = static_cast<float>(t) * 0.01f - 25.0f;
+        strip.emplace_back(x, 0.0f, 0.0f, 0.0f);
+        strip.emplace_back(x + 0.01f, 0.0f, 0.0f, 0.0f);
+        strip.emplace_back(x, 0.2f, 0.1f, 0.0f);
+    }
+    checkBlasOnSoup(strip, 5000, rng);
+    checkBlasOnSoup(std::vector<glm::vec4>(strip.begin(), strip.begin() + 6), 1, rng);
+}
+
 TEST(gallery_layout) {
     const Scene s = makeGallery();
     int pedestals = 0, exhibits = 0;

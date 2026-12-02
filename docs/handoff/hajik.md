@@ -15,7 +15,7 @@ What already exists and works:
 
 Read first: `README.md` (**OpenGL 4.1 rules**), `docs/GPU_LAYOUT.md`, `shaders/scene_access.glsl`, `shaders/debug_cast.frag`, and the render section of `src/main.cpp`.
 
-**Don't edit** `shaders/scene_access.glsl` or `src/scene/gpu_scene.*`. That's 아미르's contract. Ask them for changes (e.g. new material fields). The BVH is currently a single leaf (brute force). 아미르 is replacing it with SAH, and the format won't change.
+**Don't edit** `shaders/scene_access.glsl` or `src/scene/gpu_scene.*`. That's 아미르's contract. Ask them for changes (e.g. new material fields). The BLAS is now a binned SAH tree (same format as before), so real models trace at interactive rates.
 
 ### OpenGL 4.1 limits (macOS), which CI enforces
 

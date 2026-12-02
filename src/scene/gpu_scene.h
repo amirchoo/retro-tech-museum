@@ -66,8 +66,7 @@ struct GpuSceneData {
 // Builds the BLAS for one mesh. Appends nodes to `out` (absolute indices) and may
 // reorder `triangles[triFirst, triFirst + triCount)`. Returns the root node index.
 //
-// TODO(아미르): binned SAH build. Right now this emits a single leaf (= brute force),
-// which is a valid BVH, so traversal and the tracer work end-to-end already.
+// Binned SAH (16 bins, leaves of 2-8 triangles, depth <= 28 to fit the GLSL traversal stack).
 uint32_t buildBlas(std::vector<BvhNode>& out, std::vector<glm::vec4>& triangles,
                    const std::vector<glm::vec4>& vertPos, uint32_t triFirst, uint32_t triCount);
 

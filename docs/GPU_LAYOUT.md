@@ -29,7 +29,7 @@ TLAS (world space, over instances)  ── leaf ──> instance i ── worldT
 - **TLAS:** over instance world AABBs, rebuilt by `GpuScene::updateInstances()` whenever a transform changes (about 10 instances, so effectively free).
 - The ray goes into object space by multiplying with world→object. The direction is **not** renormalised, so `t` stays the same in both spaces.
 
-Current state: both trees are a **single leaf** (brute force). That's a valid BVH, so everything works end to end. The SAH builder will replace `buildBlas` without changing this format. `tests/test_gpu_layout.cpp` checks traversal against brute force and must keep passing.
+Current state: each **BLAS is a binned SAH tree** (16 bins per axis, leaves of 2–8 triangles, depth ≤ 28 so traversal never overflows `RTM_STACK_SIZE` = 32). The builder reorders triangles only inside its own mesh range. The **TLAS is still a single leaf**: with about 20 instances, brute force is cheaper than building a tree. `tests/test_gpu_layout.cpp` checks traversal against brute force (gallery, random soup, degenerate inputs) and must keep passing.
 
 ## 3. GPU textures
 

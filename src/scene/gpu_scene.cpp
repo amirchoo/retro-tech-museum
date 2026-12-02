@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -66,15 +67,130 @@ glm::vec3 triVertex(const std::vector<glm::vec4>& tris, const std::vector<glm::v
 
 }  // namespace
 
+// Binned SAH builder (Wald 2007 style).
+//  - Splits on triangle centroids into kSahBins bins per axis and picks the cheapest plane by
+//    the surface area heuristic: cost = Ctrav + (A_L * N_L + A_R * N_R) / A_parent.
+//  - Stops at small leaves or when splitting costs more than a leaf (unless the leaf would be
+//    huge). Depth is capped below RTM_STACK_SIZE (32) in scene_access.glsl: traversal pushes at
+//    most one node per level, and a deeper tree would silently drop nodes on the GPU.
+//  - Children are always allocated as a consecutive pair, as the node format requires.
 uint32_t buildBlas(std::vector<BvhNode>& out, std::vector<glm::vec4>& triangles,
                    const std::vector<glm::vec4>& vertPos, uint32_t triFirst, uint32_t triCount) {
-    BvhNode root;
-    for (uint32_t t = triFirst; t < triFirst + triCount; ++t)
-        for (int k = 0; k < 3; ++k) root.bounds.grow(triVertex(triangles, vertPos, t, k));
-    root.leftOrFirst = triFirst;
-    root.count = triCount;
-    out.push_back(root);
-    return static_cast<uint32_t>(out.size() - 1);
+    constexpr int kSahBins = 16;
+    constexpr uint32_t kMinLeaf = 2;    // never split below this
+    constexpr uint32_t kMaxLeaf = 8;    // force a split above this even if SAH prefers a leaf
+    constexpr int kMaxDepth = 28;       // < RTM_STACK_SIZE (32), with margin
+    constexpr float kTraversalCost = 1.0f;  // relative to one triangle test
+
+    // Per-triangle bounds and centroids, indexed by local triangle id (0..triCount).
+    std::vector<AABB> triBounds(triCount);
+    std::vector<glm::vec3> centroids(triCount);
+    std::vector<uint32_t> order(triCount);
+    for (uint32_t i = 0; i < triCount; ++i) {
+        for (int k = 0; k < 3; ++k) triBounds[i].grow(triVertex(triangles, vertPos, triFirst + i, k));
+        centroids[i] = triBounds[i].center();
+        order[i] = i;
+    }
+
+    const uint32_t rootIndex = static_cast<uint32_t>(out.size());
+    out.emplace_back();
+
+    struct Task { uint32_t node, begin, end; int depth; };  // [begin, end) into `order`
+    std::vector<Task> tasks{{rootIndex, 0, triCount, 0}};
+
+    while (!tasks.empty()) {
+        const Task task = tasks.back();
+        tasks.pop_back();
+        const uint32_t count = task.end - task.begin;
+
+        AABB bounds, centroidBounds;
+        for (uint32_t i = task.begin; i < task.end; ++i) {
+            bounds.grow(triBounds[order[i]]);
+            centroidBounds.grow(centroids[order[i]]);
+        }
+        auto makeLeaf = [&] {
+            out[task.node].bounds = bounds;
+            out[task.node].leftOrFirst = triFirst + task.begin;
+            out[task.node].count = count;
+        };
+        if (count == 0) {
+            // Empty mesh (only the root can be empty). count == 0 would read as an interior node,
+            // so make a box no ray can reach: traversal rejects it at the root AABB test and never
+            // looks at its contents.
+            out[task.node].bounds = AABB{glm::vec3(1e30f), glm::vec3(1e30f)};
+            out[task.node].leftOrFirst = triFirst;
+            out[task.node].count = 1;
+            continue;
+        }
+        if (count <= kMinLeaf || task.depth >= kMaxDepth) { makeLeaf(); continue; }
+
+        // Find the cheapest binned split over all three axes.
+        const glm::vec3 cExtent = centroidBounds.extent();
+        float bestCost = FLT_MAX;
+        int bestAxis = -1, bestSplit = -1;  // bins [0, bestSplit) go left
+        for (int axis = 0; axis < 3; ++axis) {
+            if (cExtent[axis] <= 1e-9f) continue;
+            struct Bin { AABB bounds; uint32_t count = 0; } bins[kSahBins];
+            const float scale = static_cast<float>(kSahBins) / cExtent[axis];
+            for (uint32_t i = task.begin; i < task.end; ++i) {
+                const uint32_t t = order[i];
+                const int b = std::min(kSahBins - 1, static_cast<int>((centroids[t][axis] - centroidBounds.min[axis]) * scale));
+                bins[b].bounds.grow(triBounds[t]);
+                ++bins[b].count;
+            }
+            // Sweep: right-to-left prefix areas, then left-to-right evaluation.
+            float rightArea[kSahBins];
+            uint32_t rightCount[kSahBins];
+            AABB acc;
+            uint32_t n = 0;
+            for (int b = kSahBins - 1; b > 0; --b) {
+                acc.grow(bins[b].bounds);
+                n += bins[b].count;
+                rightArea[b] = acc.surfaceArea();
+                rightCount[b] = n;
+            }
+            acc = AABB{};
+            n = 0;
+            for (int split = 1; split < kSahBins; ++split) {
+                acc.grow(bins[split - 1].bounds);
+                n += bins[split - 1].count;
+                if (n == 0 || rightCount[split] == 0) continue;
+                const float cost = acc.surfaceArea() * static_cast<float>(n) +
+                                   rightArea[split] * static_cast<float>(rightCount[split]);
+                if (cost < bestCost) { bestCost = cost; bestAxis = axis; bestSplit = split; }
+            }
+        }
+
+        const float parentArea = std::max(bounds.surfaceArea(), 1e-12f);
+        const float splitCost = kTraversalCost + bestCost / parentArea;
+        const float leafCost = static_cast<float>(count);
+        // All centroids coincide (bestAxis < 0) or a leaf is cheaper and still small: stop.
+        if (bestAxis < 0 || (splitCost >= leafCost && count <= kMaxLeaf)) { makeLeaf(); continue; }
+
+        // Partition by bin; both sides are non-empty because the split came from the sweep.
+        const float scale = static_cast<float>(kSahBins) / cExtent[bestAxis];
+        const float axisMin = centroidBounds.min[bestAxis];
+        const auto mid = std::partition(order.begin() + task.begin, order.begin() + task.end, [&](uint32_t t) {
+            const int b = std::min(kSahBins - 1, static_cast<int>((centroids[t][bestAxis] - axisMin) * scale));
+            return b < bestSplit;
+        });
+        const uint32_t midIndex = static_cast<uint32_t>(mid - order.begin());
+
+        const uint32_t left = static_cast<uint32_t>(out.size());
+        out.emplace_back();
+        out.emplace_back();
+        out[task.node].bounds = bounds;
+        out[task.node].leftOrFirst = left;
+        out[task.node].count = 0;
+        tasks.push_back({left + 1, midIndex, task.end, task.depth + 1});
+        tasks.push_back({left, task.begin, midIndex, task.depth + 1});
+    }
+
+    // Apply the new triangle order to this mesh's range (leaves index it directly).
+    std::vector<glm::vec4> reordered(triCount);
+    for (uint32_t i = 0; i < triCount; ++i) reordered[i] = triangles[triFirst + order[i]];
+    std::copy(reordered.begin(), reordered.end(), triangles.begin() + triFirst);
+    return rootIndex;
 }
 
 GpuSceneData packScene(const Scene& scene) {

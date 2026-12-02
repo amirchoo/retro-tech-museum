@@ -12,7 +12,7 @@ Your job is to make the tracer light and colour the scene the way raster does. T
 
 | Task | Owner | Files | Blocking? |
 |---|---|---|---|
-| 0. SAH BVH (tracer is unusable on real models without it) | **아미르** | `src/scene/gpu_scene.*`, `buildBlas` | Blocks testing on the real gallery |
+| 0. SAH BVH | **아미르** | `src/scene/gpu_scene.*`, `buildBlas` | ✅ Done (2026-12-02) |
 | 1. Multi-light: lamps + flashlight in the tracer | **you** | `shaders/tracer.frag`, `src/tracer/path_tracer.*`, render call in `src/main.cpp` | No |
 | 2. Base-colour textures in the tracer | **you** (+ small change by 아미르) | `src/tracer/path_tracer.*`, `src/main.cpp`, `gpu_scene.cpp` (아미르) | No |
 | 3. Fix the black light disk | **you** | `shaders/tracer.frag` | No (but it gets 7× worse after task 1) |
@@ -24,8 +24,8 @@ Don't edit `shaders/scene_access.glsl`, `src/scene/gpu_scene.*`, `src/scene/scen
 
 - ✅ Build, CPU tests, GPU tests (`rtm_tracer_tests`) and `tools/check_shaders.py` all pass.
 - ✅ `--test-scene` traces fine (glass, metal, emissive).
-- ❌ **Trace mode on the real gallery renders a black frame.** The models bring the scene to about 92k triangles. The BVH is still one leaf per mesh (brute force), so every ray tests every triangle and macOS kills the GPU job ("GPU hang occurred"). That's task 0, owned by 아미르. Until it lands, test on `--test-scene`, or temporarily move `assets/models/` aside so the gallery falls back to placeholder boxes. **Don't commit that.**
-- ❌ The smoke test still prints `OK` on that black frame (task 4).
+- ✅ **Trace mode works on the real gallery** (about 92.5k triangles) now that the SAH BVH is in. 60 frames at half resolution and 4 spp took about a minute including loading on the Iris Mac. Before the SAH build, the same scene hung the GPU.
+- ❌ The smoke test would still print `OK` on a black frame (task 4).
 
 ## Task 1: multi-light (lamps + flashlight)
 
@@ -53,7 +53,7 @@ Don't edit `shaders/scene_access.glsl`, `src/scene/gpu_scene.*`, `src/scene/scen
 
 ### Done when
 
-- [ ] Split view: the lamp pools on pedestals and walls match in shape and brightness on both sides (`--test-scene` + placeholders until task 0 lands).
+- [ ] Split view: the lamp pools on pedestals and walls match in shape and brightness on both sides (check on the real gallery).
 - [ ] L toggles the flashlight in trace mode too.
 - [ ] `--test-scene` still looks as it did before.
 
