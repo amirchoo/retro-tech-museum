@@ -20,13 +20,34 @@ constexpr float kRightYaw = -90.0f;
 
 // Sizes are rough real-world dimensions; fitToSlot() scales the real model to the largest one.
 const std::array<ExhibitSlot, 7> kExhibits = {{
-    {"Film camera",    "models/camera/camera.obj",         {0.22f, 0.08f, 0.26f}, {-kRowX, kPedestalHeight,  3.0f}, kLeftYaw,  true},
-    {"Telephone wall clock", "models/telephone/telephone.obj",   {0.28f, 0.48f, 0.16f}, {-kRowX, kPedestalHeight,  0.0f}, kLeftYaw,  true},
-    {"CRT television", "models/television/television.obj", {0.50f, 0.40f, 0.45f}, {-kRowX, kPedestalHeight, -3.0f}, kLeftYaw,  true},
-    {"Typewriter",     "models/typewriter/typewriter.obj", {0.45f, 0.22f, 0.40f}, { kRowX, kPedestalHeight,  3.0f}, kRightYaw, true},
-    {"Boombox",        "models/boombox/boombox.obj",       {0.60f, 0.32f, 0.16f}, { kRowX, kPedestalHeight,  0.0f}, kRightYaw, true},
-    {"Vintage radio transceiver", "models/radio/radio.obj",           {0.50f, 0.35f, 0.26f}, { kRowX, kPedestalHeight, -3.0f}, kRightYaw, true},
-    {"Arcade cabinet", "models/arcade/arcade.obj",         {0.70f, 1.80f, 0.85f}, { 0.0f,  0.0f,           -6.2f}, 0.0f,      false},
+    {"Film camera",    "models/camera/camera.obj",         {0.22f, 0.08f, 0.26f}, {-kRowX, kPedestalHeight,  3.0f}, kLeftYaw,  true,
+        "20th-century film photography",
+        "A shutter briefly lets light through the lens to expose a frame of film. The film is then developed to reveal the photograph.",
+        "Look for the rings around the lens."},
+    {"Telephone wall clock", "models/telephone/telephone.obj",   {0.28f, 0.48f, 0.16f}, {-kRowX, kPedestalHeight,  0.0f}, kLeftYaw,  true,
+        "Inspired by early 20th-century telephones",
+        "This wall clock borrows the shape of a rotary telephone and puts the time where the dial would be.",
+        "Look for the clock hands inside the rotary-style face."},
+    {"CRT television", "models/television/television.obj", {0.50f, 0.40f, 0.45f}, {-kRowX, kPedestalHeight, -3.0f}, kLeftYaw,  true,
+        "Late 20th-century home television",
+        "A cathode-ray tube draws a picture by sweeping an electron beam across a coated glass screen.",
+        "Turn it sideways to see how much space the tube takes up behind the screen."},
+    {"Typewriter",     "models/typewriter/typewriter.obj", {0.45f, 0.22f, 0.40f}, { kRowX, kPedestalHeight,  3.0f}, kRightYaw, true,
+        "20th-century office and home writing",
+        "Pressing a key swings a metal typebar against an inked ribbon, printing one character on the paper.",
+        "Look for the roller that holds the paper at the top."},
+    {"Boombox",        "models/boombox/boombox.obj",       {0.60f, 0.32f, 0.16f}, { kRowX, kPedestalHeight,  0.0f}, kRightYaw, true,
+        "1980s portable stereo",
+        "A boombox combines a radio, cassette player, and built-in speakers so music can be played on the move.",
+        "Find the cassette deck between the speakers."},
+    {"Vintage radio transceiver", "models/radio/radio.obj",           {0.50f, 0.35f, 0.26f}, { kRowX, kPedestalHeight, -3.0f}, kRightYaw, true,
+        "Mid-20th-century field communications",
+        "A transceiver combines a transmitter and a receiver in one unit so operators can send and receive radio messages.",
+        "Look for the frequency dial on the front panel."},
+    {"Arcade cabinet", "models/arcade/arcade.obj",         {0.70f, 1.80f, 0.85f}, { 0.0f,  0.0f,           -6.2f}, 0.0f,      false,
+        "Late 1970s and 1980s arcade era",
+        "Stand-up cabinets put a screen and controls in one unit for short, often coin-operated games.",
+        "Look for the joystick and buttons below the screen."},
 }};
 
 namespace {
@@ -326,6 +347,42 @@ Scene makeGallery() {
         ex.transform.position = slot.position;
         ex.transform.rotation = glm::angleAxis(glm::radians(slot.yawDeg), glm::vec3(0, 1, 0));
         s.instances.push_back(ex);
+    }
+
+    Mesh stand;
+    stand.name = "information stand";
+    addBox(stand, {-0.13f, 0.0f, -0.10f}, {0.13f, 0.045f, 0.10f}, false, lacquerMat);
+    addBox(stand, {-0.022f, 0.045f, -0.022f}, {0.022f, 0.89f, 0.022f}, false, brassMat);
+    const size_t plateStart = stand.vertices.size();
+    addBox(stand, {-0.16f, 0.80f, -0.025f}, {0.16f, 1.06f, 0.025f}, false, brassMat);
+    // Use one full UV rectangle for the paper insert, with a different print per stand.
+    addBox(stand, {-0.147f, 0.813f, 0.025f}, {0.147f, 1.047f, 0.027f}, false, brassMat, 1u);
+    const auto tilt = glm::angleAxis(glm::radians(-42.0f), glm::vec3(1, 0, 0));
+    const glm::vec3 pivot(0.0f, 0.87f, 0.0f);
+    for (size_t i = plateStart; i < stand.vertices.size(); ++i) {
+        auto& vertex = stand.vertices[i];
+        vertex.position = pivot + tilt * (vertex.position - pivot);
+        vertex.normal = tilt * vertex.normal;
+    }
+    for (size_t i = 0; i < kExhibits.size(); ++i) {
+        const auto& slot = kExhibits[i];
+        const float yaw = slot.onPedestal ? 0.45f * slot.yawDeg : 0.0f;
+        const float inward = slot.position.x < 0.0f ? 0.55f : -0.55f;
+        const glm::vec3 offset = slot.onPedestal ? glm::vec3(inward, 0.0f, 0.53f)
+                                                : glm::vec3(0.75f, 0.0f, 0.48f);
+        const std::string objectPath(slot.objPath);
+        const auto fileStart = objectPath.find_last_of('/') + 1;
+        const auto fileEnd = objectPath.find_last_of('.');
+        const auto cardPath = "labels/" + objectPath.substr(fileStart, fileEnd - fileStart) + ".png";
+        const int paper = addMaterial(s, "printed exhibit card", glm::vec3(1.0f), 0.92f);
+        s.materials[paper].baseColorTex = addTexture(s, cardPath);
+        Mesh printedStand = stand;
+        printedStand.submeshes.back().material = paper;
+        const int standMesh = addMesh(s, std::move(printedStand));
+        Instance sign{std::string("information: ") + slot.name, standMesh, {}, false, static_cast<int>(i)};
+        sign.transform.position = glm::vec3(slot.position.x, 0.0f, slot.position.z) + offset;
+        sign.transform.rotation = glm::angleAxis(glm::radians(yaw), glm::vec3(0, 1, 0));
+        s.instances.push_back(std::move(sign));
     }
     return s;
 }

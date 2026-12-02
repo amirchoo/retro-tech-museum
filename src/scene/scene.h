@@ -88,6 +88,7 @@ struct Instance {
     int32_t mesh = 0;  // into Scene::meshes
     Transform transform;
     bool exhibit = false;  // true = visitor can rotate it (ImGui), false = architecture
+    int exhibitLabel = -1; // gallery slot shown by an information stand
 };
 
 struct Scene {

@@ -30,6 +30,9 @@ struct ExhibitSlot {
     glm::vec3 position;        // world position of the object's bottom centre
     float yawDeg;              // which way its front (+Z) faces
     bool onPedestal;
+    const char* era;
+    const char* description;
+    const char* detail;
 };
 
 constexpr float kPedestalHeight = 1.0f;

@@ -8,8 +8,8 @@
 
 namespace rtm {
 
-// Pick the closest visible surface. Walls and pedestals block selection.
-inline int pickExhibit(const Scene& scene, glm::vec3 origin, glm::vec3 direction) {
+// Pick the closest visible surface, including architecture that can block an interaction.
+inline int pickSurface(const Scene& scene, glm::vec3 origin, glm::vec3 direction) {
     int selected = -1;
     float nearest = std::numeric_limits<float>::infinity();
     for (size_t i = 0; i < scene.instances.size(); ++i) {
@@ -41,11 +41,16 @@ inline int pickExhibit(const Scene& scene, glm::vec3 origin, glm::vec3 direction
             const float t = glm::dot(ac, q) / det;
             if (v >= 0.0f && u + v <= 1.0f && t > 0.001f && t < nearest) {
                 nearest = t;
-                selected = instance.exhibit ? static_cast<int>(i) : -1;
+                selected = static_cast<int>(i);
             }
         }
     }
     return selected;
+}
+
+inline int pickExhibit(const Scene& scene, glm::vec3 origin, glm::vec3 direction) {
+    const int hit = pickSurface(scene, origin, direction);
+    return hit >= 0 && scene.instances[hit].exhibit ? hit : -1;
 }
 
 struct ExhibitInspection {

@@ -2,6 +2,7 @@
 #include "geometry/obj_loader.h"
 #include "geometry/qem.h"
 #include "scene/exhibit_interaction.h"
+#include "scene/gallery.h"
 
 #include <algorithm>
 #include <array>
@@ -99,6 +100,24 @@ TEST(qem_reduces_sphere_and_preserves_closed_surface) {
         }
     }
     for (const auto& edge : edgeUses) CHECK(edge.second == 2);
+}
+
+TEST(gallery_information_stands_are_clickable) {
+    const Scene gallery = makeGallery();
+    std::array<int, kExhibits.size()> stands{};
+    for (size_t i = 0; i < gallery.instances.size(); ++i) {
+        const auto& stand = gallery.instances[i];
+        if (stand.exhibitLabel < 0) continue;
+        const size_t slot = static_cast<size_t>(stand.exhibitLabel);
+        CHECK(slot < stands.size());
+        if (slot >= stands.size()) continue;
+        ++stands[slot];
+        const auto face = stand.transform.rotation * glm::vec3(0, 0, 1);
+        const auto origin = stand.transform.position + glm::vec3(0, 0.95f, 0) + 0.22f * face;
+        CHECK(pickSurface(gallery, origin, -face) == static_cast<int>(i));
+        CHECK(pickExhibit(gallery, origin, -face) == -1);
+    }
+    for (int count : stands) CHECK(count == 1);
 }
 
 TEST(exhibit_picking_respects_visibility_and_scale) {

@@ -237,9 +237,11 @@ int main(int argc, char** argv) {
     InspectionBackdrop backdrop;
     rtm::Shader backdropShader("fullscreen.vert", "inspect_backdrop.frag");
     bool orbitDragging = false;
+    int activeLabel = -1;
     int packedInspection = -1;
     const auto inspectExhibit = [&](int index) {
         const auto& mesh = scene.meshes[scene.instances[index].mesh];
+        activeLabel = -1;
         inspection.open(scene, index, !testScene && mesh.name.rfind("placeholder: ", 0) != 0);
         backdrop.ready = false;
         packedInspection = -1;
@@ -290,8 +292,10 @@ int main(int argc, char** argv) {
         const bool escapePressed = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
         const bool closeInspection = inspection.selected >= 0 && escapePressed;
         if (closeInspection) inspection.selected = -1;
+        const bool closeLabel = activeLabel >= 0 && escapePressed;
+        if (closeLabel) activeLabel = -1;
 
-        const bool overDivider = inspection.selected < 0 && mode == RenderMode::Split && !noUi &&
+        const bool overDivider = inspection.selected < 0 && activeLabel < 0 && mode == RenderMode::Split && !noUi &&
             std::abs(io.MousePos.x - divider * io.DisplaySize.x) < 12.0f;
         if (!window.cursorCaptured() && !io.WantCaptureMouse && overDivider && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
             draggingDivider = true;
@@ -314,7 +318,7 @@ int main(int argc, char** argv) {
         } else {
             orbitDragging = false;
             const bool captured = window.cursorCaptured();
-            if (!closeInspection && leftClick && !overDivider && !draggingDivider &&
+            if (activeLabel < 0 && !closeLabel && !closeInspection && leftClick && !overDivider && !draggingDivider &&
                 (captured || !io.WantCaptureMouse) && io.DisplaySize.x > 0 && io.DisplaySize.y > 0) {
                 glm::vec3 direction = camera.forward();
                 if (!captured) {
@@ -325,9 +329,15 @@ int main(int argc, char** argv) {
                         1 - 2 * io.MousePos.y / io.DisplaySize.y, -1, 1);
                     direction = glm::normalize(glm::vec3(point) / point.w - camera.position);
                 }
-                const int picked = rtm::pickExhibit(scene, camera.position, direction);
-                if (picked >= 0) inspectExhibit(picked);
-                else if (!captured) window.setCursorCaptured(true);
+                const int picked = rtm::pickSurface(scene, camera.position, direction);
+                if (picked >= 0 && scene.instances[picked].exhibit) {
+                    inspectExhibit(picked);
+                } else if (!noUi && picked >= 0 && scene.instances[picked].exhibitLabel >= 0) {
+                    activeLabel = scene.instances[picked].exhibitLabel;
+                    window.setCursorCaptured(false);
+                } else if (!captured) {
+                    window.setCursorCaptured(true);
+                }
             }
         }
         if (window.cursorCaptured() &&
@@ -347,7 +357,7 @@ int main(int argc, char** argv) {
         if (pressed(GLFW_KEY_T, tWasDown) && inspection.selected < 0)
             mode = mode == RenderMode::Raster ? RenderMode::PathTrace : RenderMode::Raster;
 
-        if (inspection.selected < 0 && !closeInspection &&
+        if (inspection.selected < 0 && activeLabel < 0 && !closeInspection && !closeLabel &&
             (!io.WantCaptureKeyboard || window.cursorCaptured()) && camera.update(h, dt, window.cursorCaptured()))
             tracer.reset();
         // TODO(아미르): clamp camera.position against the BVH here (collision).
@@ -372,6 +382,39 @@ int main(int argc, char** argv) {
             ImGui::SameLine();
             if (ImGui::Button("Back to gallery (Esc)")) inspection.selected = -1;
             ImGui::End();
+        } else if (!noUi && activeLabel >= 0) {
+            const auto& label = rtm::kExhibits[activeLabel];
+            ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(21, 18));
+            ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 1.0f);
+            ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.98f, 0.95f, 0.89f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.19f, 0.15f, 0.11f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_TextDisabled, ImVec4(0.36f, 0.28f, 0.20f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Separator, ImVec4(0.68f, 0.58f, 0.42f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.87f, 0.80f, 0.68f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.93f, 0.84f, 0.67f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.79f, 0.68f, 0.52f, 1.0f));
+            ImGui::Begin("Exhibit information", nullptr,
+                         ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar);
+            ImGui::TextUnformatted(label.name);
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::min(310.0f, io.DisplaySize.x * 0.75f));
+            ImGui::TextDisabled("%s", label.era);
+            ImGui::Separator();
+            ImGui::TextUnformatted(label.description);
+            ImGui::Spacing();
+            ImGui::TextUnformatted(label.detail);
+            ImGui::PopTextWrapPos();
+            ImGui::Separator();
+            if (ImGui::Button("Inspect object")) {
+                const auto exhibit = std::find_if(scene.instances.begin(), scene.instances.end(),
+                    [&](const rtm::Instance& instance) { return instance.exhibit && instance.name == label.name; });
+                if (exhibit != scene.instances.end()) inspectExhibit(static_cast<int>(exhibit - scene.instances.begin()));
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Close (Esc)")) activeLabel = -1;
+            ImGui::End();
+            ImGui::PopStyleColor(7);
+            ImGui::PopStyleVar(2);
         } else if (!noUi) {
             ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
             ImGui::SetNextWindowSizeConstraints(ImVec2(300, 0), ImVec2(520, std::max(100.0f, io.DisplaySize.y - 20)));
@@ -470,7 +513,7 @@ int main(int argc, char** argv) {
                 ImGui::SliderFloat("Ambient", &light.ambient, 0.0f, 0.5f);
             }
             if (ImGui::Button("Reload shaders (F5)")) reloadShaders();
-            ImGui::TextDisabled("Click an exhibit to inspect");
+            ImGui::TextDisabled("Click an exhibit to inspect or a paper card to read");
             ImGui::TextDisabled("Click empty space to look | Tab/Esc to release");
             ImGui::End();
         }

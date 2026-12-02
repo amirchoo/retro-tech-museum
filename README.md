@@ -47,6 +47,7 @@ museum --smoke-test out.png             # renders 30 frames, saves a screenshot,
 | Input | Action |
 |---|---|
 | Click an exhibit | inspect it (aim with the crosshair while looking around) |
+| Click a printed exhibit card | read its exhibit label, then choose Inspect object or close the label |
 | Click empty space | capture mouse (look around) |
 | Inspect mode | drag to orbit, scroll to zoom, or use the angle presets and auto-spin |
 | Esc in inspect mode | return to the gallery |
