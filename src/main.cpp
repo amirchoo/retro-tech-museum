@@ -24,6 +24,7 @@
 #include <imgui_impl_opengl3.h>
 #include <stb_image_write.h>
 
+#include "arcade/neon_relay.h"
 #include "core/camera.h"
 #include "core/gl.h"
 #include "core/mesh_gpu.h"
@@ -183,12 +184,21 @@ int main(int argc, char** argv) {
     rtm::GpuScene inspectionGpuScene;
     rtm::Scene traceScene;
     int bulbMaterial = -1;
+    int arcadeMaterial = -1;
     const auto loadTraceTextures = [&] {
         traceTextures.load(scene);
         tracer.setBaseColorTextures(traceTextures.texture(), traceTextures.layerCount());
         const auto bulb = std::find_if(scene.materials.begin(), scene.materials.end(),
             [](const rtm::Material& material) { return material.name == "lamp: bulb"; });
         bulbMaterial = bulb == scene.materials.end() ? -1 : static_cast<int>(bulb - scene.materials.begin());
+        arcadeMaterial = -1;
+        for (const auto& instance : scene.instances) {
+            if (!instance.exhibit || instance.name != "Arcade cabinet") continue;
+            const auto& mesh = scene.meshes[instance.mesh];
+            if (!mesh.submeshes.empty() && mesh.name.rfind("placeholder: ", 0) != 0)
+                arcadeMaterial = mesh.submeshes.front().material;
+            break;
+        }
     };
     float traceMeshRatio = 0.25f;
     auto rebuildTraceScene = [&] {
@@ -198,7 +208,7 @@ int main(int argc, char** argv) {
             for (const auto& instance : scene.instances) {
                 if (!instance.exhibit) continue;
                 const auto& mesh = scene.meshes[instance.mesh];
-                if (mesh.name.rfind("placeholder: ", 0) != 0) {
+                if (instance.name != "Arcade cabinet" && mesh.name.rfind("placeholder: ", 0) != 0) {
                     traceScene.meshes[instance.mesh] = rtm::decimate(mesh, traceMeshRatio);
                 }
             }
@@ -237,6 +247,10 @@ int main(int argc, char** argv) {
     InspectionBackdrop backdrop;
     rtm::Shader backdropShader("fullscreen.vert", "inspect_backdrop.frag");
     bool orbitDragging = false;
+    bool playingArcade = false;
+    rtm::NeonRelay arcade;
+    rtm::ArcadeDisplay arcadeDisplay;
+    GLuint arcadeScreen = 0;
     int activeLabel = -1;
     int packedInspection = -1;
     const auto inspectExhibit = [&](int index) {
@@ -290,7 +304,14 @@ int main(int argc, char** argv) {
         const bool leftClick = ImGui::IsMouseClicked(ImGuiMouseButton_Left);
         const bool leftDown = ImGui::IsMouseDown(ImGuiMouseButton_Left);
         const bool escapePressed = ImGui::IsKeyPressed(ImGuiKey_Escape, false);
-        const bool closeInspection = inspection.selected >= 0 && escapePressed;
+        const bool closeArcade = playingArcade && escapePressed;
+        if (closeArcade) {
+            playingArcade = false;
+            arcade.open();
+            arcadeScreen = 0;
+            tracer.reset();
+        }
+        const bool closeInspection = inspection.selected >= 0 && escapePressed && !closeArcade;
         if (closeInspection) inspection.selected = -1;
         const bool closeLabel = activeLabel >= 0 && escapePressed;
         if (closeLabel) activeLabel = -1;
@@ -302,7 +323,9 @@ int main(int argc, char** argv) {
         if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) || mode != RenderMode::Split) draggingDivider = false;
         if (draggingDivider && io.DisplaySize.x > 0)
             divider = std::clamp(io.MousePos.x / io.DisplaySize.x, 0.0f, 1.0f);
-        if (inspection.selected >= 0) {
+        if (playingArcade || closeArcade) {
+            orbitDragging = false;
+        } else if (inspection.selected >= 0) {
             if (leftClick) orbitDragging = !io.WantCaptureMouse;
             if (!leftDown) orbitDragging = false;
             if (orbitDragging && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
@@ -363,10 +386,33 @@ int main(int argc, char** argv) {
         // TODO(아미르): clamp camera.position against the BVH here (collision).
 
         // ---- UI ----
-        if (!noUi && inspection.selected >= 0) {
+        if (playingArcade) {
+            if (glfwGetWindowAttrib(h, GLFW_FOCUSED)) {
+                if (arcade.running()) {
+                    if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) arcade.move(-1);
+                    if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) arcade.move(1);
+                    if (ImGui::IsKeyPressed(ImGuiKey_Space, false) || ImGui::IsKeyPressed(ImGuiKey_UpArrow, false))
+                        arcade.jump();
+                    arcade.update(std::min(dt, 0.1f));
+                } else if (ImGui::IsKeyPressed(ImGuiKey_Enter, false)) {
+                    arcade.start();
+                }
+            }
+        } else if (!noUi && inspection.selected >= 0) {
             ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_FirstUseEver);
             ImGui::Begin("Inspect exhibit", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
-            ImGui::TextUnformatted(scene.instances[inspection.selected].name.c_str());
+            const auto& exhibit = scene.instances[inspection.selected];
+            ImGui::TextUnformatted(exhibit.name.c_str());
+            if (!testScene && exhibit.name == "Arcade cabinet") {
+                if (ImGui::Button("Play Neon Relay")) {
+                    inspection.setAngle(0.0f, 14.0f);
+                    inspection.zoom = 1.0f;
+                    arcade.open();
+                    tracer.reset();
+                    playingArcade = true;
+                }
+                ImGui::Separator();
+            }
             ImGui::TextDisabled("Drag to orbit | Scroll to zoom");
             if (ImGui::Button("Front")) inspection.setAngle(0.0f, 0.0f);
             ImGui::SameLine();
@@ -525,8 +571,15 @@ int main(int argc, char** argv) {
         glViewport(0, 0, fbw, fbh);
         glClearColor(0.05f, 0.05f, 0.06f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        const bool split = mode == RenderMode::Split;
-        const bool pathTrace = mode == RenderMode::PathTrace || split;
+        // The playable CRT uses a live raster material. Restore the selected mode on exit.
+        const bool split = !playingArcade && mode == RenderMode::Split;
+        const bool pathTrace = !playingArcade && (mode == RenderMode::PathTrace || split);
+        // The first UI render uploads the font atlas used by the offscreen display.
+        if (arcadeMaterial >= 0 && fbw > 0 && fbh > 0 && ImGui::GetFrameCount() > 1 &&
+            (playingArcade || !arcadeScreen)) {
+            if (!arcadeScreen) tracer.reset();
+            arcadeScreen = arcadeDisplay.render(arcade);
+        }
         if (pathTrace) {
             traceSettings.transparentBackground = inspection.selected >= 0;
             tracer.setSettings(traceSettings);
@@ -540,7 +593,8 @@ int main(int argc, char** argv) {
                     if (backdrop.ready) {
                         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
                         rasterRenderer.render(scene, gpuMeshes, camera.view(), camera.projection(aspect),
-                                              camera.position, galleryLights(), nullptr, exposure);
+                                              camera.position, galleryLights(), nullptr, exposure,
+                                              nullptr, arcadeScreen, arcadeMaterial);
                     }
                     glBindFramebuffer(GL_FRAMEBUFFER, 0);
                     glViewport(0, 0, fbw, fbh);
@@ -557,27 +611,34 @@ int main(int argc, char** argv) {
                     glEnable(GL_DEPTH_TEST);
                 }
             }
-            const auto eye = inspection.eye(aspect);
+            const auto& selected = scene.instances[inspection.selected];
+            const auto model = selected.transform.matrix();
+            const glm::vec3 focus = playingArcade
+                ? glm::vec3(model * glm::vec4(0.0f, 1.22f, -0.22f, 1.0f))
+                : inspection.center;
+            const float cameraDistance = playingArcade ? 0.42f : 1.0f;
+            const auto eye = focus + cameraDistance * (inspection.eye(aspect) - inspection.center);
             const glm::vec3 up(0, 1, 0);
-            const glm::vec3 right = glm::normalize(glm::cross(inspection.center - eye, up));
+            const glm::vec3 right = glm::normalize(glm::cross(focus - eye, up));
             rtm::SpotLight studio;
-            studio.target = inspection.center;
+            studio.target = focus;
             studio.position = eye + inspection.radius * (up + right);
             studio.color = glm::vec3(1.0f);
             studio.intensity = 2.5f * glm::dot(studio.position - studio.target, studio.position - studio.target);
             studio.ambient = 0.35f;
             studio.radius = 0.0f;
-            const glm::mat4 view = glm::lookAt(eye, inspection.center, up);
+            const glm::mat4 view = glm::lookAt(eye, focus, up);
             const glm::mat4 proj = glm::perspective(glm::radians(38.0f), aspect, 0.05f * inspection.radius,
-                                                    glm::length(eye - inspection.center) + 3.0f * inspection.radius);
-            const auto& selected = scene.instances[inspection.selected];
-            if (mode != RenderMode::PathTrace) {
+                                                    glm::length(eye - focus) + 3.0f * inspection.radius);
+            if (playingArcade) rtm::drawCabinetControls(arcade, proj * view * model);
+            if (playingArcade || mode != RenderMode::PathTrace) {
                 if (split) {
                     const int leftWidth = static_cast<int>(std::ceil(fbw * divider - 0.5f));
                     glEnable(GL_SCISSOR_TEST);
                     glScissor(0, 0, leftWidth, fbh);
                 }
-                rasterRenderer.render(scene, gpuMeshes, view, proj, eye, studio, exposure, &selected);
+                rasterRenderer.render(scene, gpuMeshes, view, proj, eye, studio, exposure,
+                                      &selected, arcadeScreen, arcadeMaterial);
                 if (split) glDisable(GL_SCISSOR_TEST);
             }
             if (pathTrace) {
@@ -591,7 +652,8 @@ int main(int argc, char** argv) {
                     packedInspection = inspection.selected;
                     tracer.reset();
                 }
-                renderOk = tracer.render(inspectionGpuScene, glm::inverse(proj * view), eye, studio, fbw, fbh);
+                renderOk = tracer.render(inspectionGpuScene, glm::inverse(proj * view), eye,
+                                         {studio}, nullptr, fbw, fbh, -1, arcadeScreen, arcadeMaterial);
                 if (!renderOk) break;
                 tracer.display(fbw, fbh, exposure, split ? divider : 0.0f);
             }
@@ -610,10 +672,14 @@ int main(int argc, char** argv) {
                     camera.position,
                     lights,
                     extra,
-                    exposure);
+                    exposure,
+                    nullptr,
+                    arcadeScreen,
+                    arcadeMaterial);
             }
             if (pathTrace) {
-                renderOk = tracer.render(gpuScene, glm::inverse(proj * view), camera.position, lights, extra, fbw, fbh, bulbMaterial);
+                renderOk = tracer.render(gpuScene, glm::inverse(proj * view), camera.position, lights, extra, fbw, fbh,
+                                         bulbMaterial, arcadeScreen, arcadeMaterial);
                 if (!renderOk) break;
                 tracer.display(fbw, fbh, exposure, split ? divider : 0.0f);
             } else if (mode == RenderMode::Cast) {
@@ -633,7 +699,7 @@ int main(int argc, char** argv) {
             }
         } else tracer.reset();
 
-        if (fbw > 0 && fbh > 0 && split && !noUi) {
+        if (fbw > 0 && fbh > 0 && split && !noUi && !playingArcade) {
             const float x = divider * io.DisplaySize.x;
             ImGui::GetForegroundDrawList()->AddLine(ImVec2(x, 0), ImVec2(x, io.DisplaySize.y), IM_COL32(255, 255, 255, 200), 2.0f);
         }

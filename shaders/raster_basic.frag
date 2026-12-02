@@ -5,6 +5,10 @@
 #include "tonemap.glsl"
 
 in vec3 vWorldPos;
+in vec3 vLocalPos;
+
+#include "arcade_screen.glsl"
+uniform int uMaterialIndex;
 in vec3 vNormal;
 in vec2 vUV;
 in vec4 vTangent;
@@ -138,5 +142,18 @@ void main() {
     }
 
     vec3 color = ambient + direct + emission;
-    fragColor = uOutputLinear ? vec4(color, 1.0) : vec4(displayColor(color, uExposure), 1.0);
+    vec3 display = displayColor(color, uExposure);
+    vec2 tube;
+    float falloff, imageMask;
+    if (uMaterialIndex == uArcadeMaterial && arcadeGlass(vLocalPos, tube, falloff, imageMask)) {
+        vec2 uv = tube * 0.5 + 0.5;
+        float scanY = uv.y * 150.0;
+        float scan = 1.0 - 0.08 * (1.0 - smoothstep(0.25, 0.65, fwidth(scanY))) *
+                           (0.5 + 0.5 * cos(6.2831853 * scanY));
+        vec3 phosphor = texture(uArcadeScreen, uv).rgb * scan * falloff;
+        // Retain a little of the lit glass and its surface texture over the signal.
+        vec3 reflection = min(display, vec3(0.55)) * 0.14;
+        display = mix(vec3(0.018, 0.022, 0.030), phosphor, imageMask) + reflection;
+    }
+    fragColor = uOutputLinear ? vec4(color, 1.0) : vec4(display, 1.0);
 }

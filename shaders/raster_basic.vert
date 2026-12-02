@@ -11,6 +11,7 @@ uniform mat4 uProj;
 uniform mat3 uNormalMatrix;
 
 out vec3 vWorldPos;
+out vec3 vLocalPos;
 out vec3 vNormal;
 out vec2 vUV;
 out vec4 vTangent;
@@ -18,6 +19,7 @@ out vec4 vTangent;
 void main() {
     vec4 world = uModel * vec4(aPosition, 1.0);
     vWorldPos = world.xyz;
+    vLocalPos = aPosition;
     vNormal = uNormalMatrix * aNormal;
     vUV = aUV;
     vTangent = vec4(mat3(uModel) * aTangent.xyz, aTangent.w);

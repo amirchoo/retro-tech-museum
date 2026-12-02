@@ -30,6 +30,7 @@ struct RtmHit {
 
 struct RtmSurface {
     vec3 position;     // world
+    vec3 localPosition;
     vec3 normal;       // world, interpolated shading normal, faces the incoming ray
     vec3 geomNormal;   // world, flat triangle normal, faces the incoming ray
     vec2 uv;
@@ -179,6 +180,7 @@ RtmSurface rtmSurface(vec3 o, vec3 d, RtmHit hit) {
     vec4 p0 = rtmFetch(uVertPos, i0), p1 = rtmFetch(uVertPos, i1), p2 = rtmFetch(uVertPos, i2);
     vec4 a0 = rtmFetch(uVertAttr, i0), a1 = rtmFetch(uVertAttr, i1), a2 = rtmFetch(uVertAttr, i2);
     float w = 1.0 - hit.bary.x - hit.bary.y;
+    s.localPosition = w * p0.xyz + hit.bary.x * p1.xyz + hit.bary.y * p2.xyz;
 
     // transpose(worldToObject) = inverse-transpose(objectToWorld): correct for non-uniform scale.
     vec4 r0 = rtmFetch(uInstances, hit.instance * 4);

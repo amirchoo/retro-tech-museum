@@ -1,4 +1,5 @@
 #include "test.h"
+#include "arcade/neon_relay.h"
 #include "geometry/obj_loader.h"
 #include "geometry/qem.h"
 #include "scene/exhibit_interaction.h"
@@ -100,6 +101,32 @@ TEST(qem_reduces_sphere_and_preserves_closed_surface) {
         }
     }
     for (const auto& edge : edgeUses) CHECK(edge.second == 2);
+}
+
+TEST(neon_relay_collects_sparks_jumps_hurdles_and_preserves_best_score) {
+    NeonRelay game;
+    game.start();
+    game.update(1.65f);
+    CHECK(game.distance() == 1);
+    CHECK(game.score() == 50);
+
+    const auto hurdle = std::find(game.tiles().begin(), game.tiles().end(), TrackTile::Hurdle);
+    CHECK(hurdle != game.tiles().end());
+    game.move(static_cast<int>(hurdle - game.tiles().begin()) - game.lane());
+    game.update(1.31f);
+    game.jump();
+    game.update(0.32f);
+    CHECK(game.distance() == 2);
+    CHECK(game.score() == 80);
+    CHECK(game.running());
+
+    game.start();
+    CHECK(game.best() == 80);
+    CHECK(game.score() == 0);
+    game.move(-1);
+    game.update(1.65f);
+    CHECK(game.crashed());
+    CHECK(!game.running());
 }
 
 TEST(gallery_information_stands_are_clickable) {

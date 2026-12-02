@@ -2,6 +2,7 @@
 #include "scene_access.glsl"
 #include "pbr.glsl"
 #include "tracer_base_color.glsl"
+#include "arcade_screen.glsl"
 
 #define RTM_MAX_TRACE_LIGHTS 16
 
@@ -198,6 +199,13 @@ vec3 tracePath(vec3 origin, vec3 direction, out float coverage) {
         RtmSurface s = rtmSurface(origin, direction, hit);
         RtmMaterial m = rtmMaterial(s.material);
         m.baseColor = tracerBaseColor(m, s.uv);
+        vec2 tube;
+        float falloff, imageMask;
+        if (s.material == uArcadeMaterial && arcadeGlass(s.localPosition, tube, falloff, imageMask)) {
+            vec3 phosphor = textureLod(uArcadeScreen, tube * 0.5 + 0.5, 0.0).rgb;
+            m.baseColor *= 0.14;
+            m.emission += 1.65 * pow(phosphor, vec3(2.2)) * falloff * imageMask;
+        }
         m.metallic = clamp(m.metallic, 0.0, 1.0);
         m.roughness = clamp(m.roughness, 0.0, 1.0);
         m.transmission = clamp(m.transmission, 0.0, 1.0) * (1.0 - m.metallic);

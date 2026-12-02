@@ -87,6 +87,7 @@ void RasterRenderer::captureEnvironment(const Scene& scene, const std::vector<Gp
     shader_.set("uProj", proj);
     shader_.set("uCameraPos", envProbePos_);
     shader_.set("uExposure", 1.0f);
+    shader_.set("uArcadeMaterial", -1);
     shader_.set("uOutputLinear", 1);  // HDR radiance, no tonemap
     shader_.set("uHasEnvMap", 0);     // first bounce only: the probe must not sample itself
     applyLights(lights, nullptr);
@@ -191,8 +192,10 @@ void RasterRenderer::render(const Scene& scene,
                             const glm::vec3& cameraPosition,
                             const SpotLight& light,
                             float exposure,
-                            const Instance* only) {
-    render(scene, meshes, view, projection, cameraPosition, std::vector<SpotLight>{light}, nullptr, exposure, only);
+                            const Instance* only,
+                            GLuint arcadeScreen, int arcadeMaterial) {
+    render(scene, meshes, view, projection, cameraPosition, std::vector<SpotLight>{light},
+           nullptr, exposure, only, arcadeScreen, arcadeMaterial);
 }
 
 void RasterRenderer::render(const Scene& scene,
@@ -203,7 +206,8 @@ void RasterRenderer::render(const Scene& scene,
                             const std::vector<SpotLight>& lights,
                             const SpotLight* flashlight,
                             float exposure,
-                            const Instance* only) {
+                            const Instance* only,
+                            GLuint arcadeScreen, int arcadeMaterial) {
     shader_.use();
     shader_.set("uBaseColorMap", 0);
     shader_.set("uMetalRoughMap", 1);
@@ -221,6 +225,8 @@ void RasterRenderer::render(const Scene& scene,
     shader_.set("uCameraPos", cameraPosition);
     shader_.set("uExposure", exposure);
     shader_.set("uOutputLinear", 0);
+    shader_.set("uArcadeMaterial", arcadeScreen ? arcadeMaterial : -1);
+    shader_.set("uArcadeScreen", 7);
     shader_.set("uHasEnvMap", only ? 0 : 1);
     shader_.set("uEnvProbePos", envProbePos_);
     shader_.set("uEnvBoxMin", envBoxMin_);
@@ -235,8 +241,12 @@ void RasterRenderer::render(const Scene& scene,
     glActiveTexture(kEnvUnit);
     glBindTexture(GL_TEXTURE_CUBE_MAP, envCube_);
 
+    glActiveTexture(GL_TEXTURE7);
+    glBindTexture(GL_TEXTURE_2D, arcadeScreen);
     drawScene(scene, meshes, only);
 
+    glActiveTexture(GL_TEXTURE7);
+    glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(kEnvUnit);
     glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
     glActiveTexture(GL_TEXTURE0);
@@ -281,6 +291,7 @@ void RasterRenderer::drawScene(const Scene& scene, const std::vector<GpuMesh>& m
                 hasMetalRoughTexture = metalRoughTexture != textures_.metalRough();
             }
 
+            shader_.set("uMaterialIndex", subMesh.material);
             shader_.set("uBaseColor", material.baseColor);
             shader_.set("uMetallic", material.metallic);
             shader_.set("uRoughness", material.roughness);

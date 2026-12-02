@@ -35,7 +35,9 @@ public:
                 const glm::vec3& cameraPosition,
                 const SpotLight& light,
                 float exposure,
-                const Instance* only = nullptr);
+                const Instance* only = nullptr,
+                GLuint arcadeScreen = 0,
+                int arcadeMaterial = -1);
 
     // Multi-light version. `lights` are the static lights (gallery lamps): they light the scene
     // and the environment capture. `flashlight` (optional) only lights the final image, so moving
@@ -48,7 +50,9 @@ public:
                 const std::vector<SpotLight>& lights,
                 const SpotLight* flashlight,
                 float exposure,
-                const Instance* only = nullptr);
+                const Instance* only = nullptr,
+                GLuint arcadeScreen = 0,
+                int arcadeMaterial = -1);
 
     std::size_t loadedTextureCount() const {
         return textures_.loadedCount();

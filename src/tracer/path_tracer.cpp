@@ -15,7 +15,7 @@ namespace {
 // Render passes preserve caller state, including separate read/draw targets.
 struct PassState {
     GLint draw = 0, read = 0, viewport[4]{}, program = 0, vao = 0, active = 0;
-    GLint texture0 = 0, array2 = 0;
+    GLint texture0 = 0, array2 = 0, texture7 = 0;
     GLint blendSrcRgb = 0, blendDstRgb = 0, blendSrcAlpha = 0, blendDstAlpha = 0;
     GLint blendEquationRgb = 0, blendEquationAlpha = 0;
     GLboolean depth = glIsEnabled(GL_DEPTH_TEST);
@@ -34,6 +34,8 @@ struct PassState {
         glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture0);
         glActiveTexture(GL_TEXTURE2);
         glGetIntegerv(GL_TEXTURE_BINDING_2D_ARRAY, &array2);
+        glActiveTexture(GL_TEXTURE7);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture7);
         glDisable(GL_DEPTH_TEST);
         glDisable(GL_BLEND);
         glDisable(GL_SCISSOR_TEST);
@@ -60,6 +62,8 @@ struct PassState {
         glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(texture0));
         glActiveTexture(GL_TEXTURE2);
         glBindTexture(GL_TEXTURE_2D_ARRAY, static_cast<GLuint>(array2));
+        glActiveTexture(GL_TEXTURE7);
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(texture7));
         glActiveTexture(static_cast<GLenum>(active));
         if (composite) {
             glBlendFuncSeparate(blendSrcRgb, blendDstRgb, blendSrcAlpha, blendDstAlpha);
@@ -235,7 +239,8 @@ bool PathTracer::render(const GpuScene& scene, const glm::mat4& invViewProj, con
 
 bool PathTracer::render(const GpuScene& scene, const glm::mat4& invViewProj, const glm::vec3& camera,
                         const std::vector<SpotLight>& lights, const SpotLight* flashlight,
-                        int framebufferWidth, int framebufferHeight, int bulbMaterial) {
+                        int framebufferWidth, int framebufferHeight, int bulbMaterial,
+                        GLuint arcadeScreen, int arcadeMaterial) {
     if (framebufferWidth <= 0 || framebufferHeight <= 0) { reset(); return true; }
     if (!ok() || !resize(framebufferWidth, framebufferHeight)) return false;
     const auto extra = flashlight ? std::optional<SpotLight>{*flashlight} : std::nullopt;
@@ -260,6 +265,10 @@ bool PathTracer::render(const GpuScene& scene, const glm::mat4& invViewProj, con
     scene.bind(trace_.id());
     applyTraceLights(trace_, lights, flashlight);
     trace_.set("uBulbMaterial", bulbMaterial);
+    trace_.set("uArcadeMaterial", arcadeScreen ? arcadeMaterial : -1);
+    trace_.set("uArcadeScreen", 7);
+    glActiveTexture(GL_TEXTURE7);
+    glBindTexture(GL_TEXTURE_2D, arcadeScreen);
     trace_.set("uTransparentBackground", settings_.transparentBackground ? 1 : 0);
     trace_.set("uInvViewProj", invViewProj);
     trace_.set("uCameraPos", camera);

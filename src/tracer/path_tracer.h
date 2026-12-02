@@ -44,7 +44,8 @@ public:
                 const SpotLight& light, int framebufferWidth, int framebufferHeight);
     bool render(const GpuScene& scene, const glm::mat4& invViewProj, const glm::vec3& camera,
                 const std::vector<SpotLight>& lights, const SpotLight* flashlight,
-                int framebufferWidth, int framebufferHeight, int bulbMaterial = -1);
+                int framebufferWidth, int framebufferHeight, int bulbMaterial = -1,
+                GLuint arcadeScreen = 0, int arcadeMaterial = -1);
     void display(int framebufferWidth, int framebufferHeight, float exposure = 1.0f,
                  float divider = 0.0f) const;
 
