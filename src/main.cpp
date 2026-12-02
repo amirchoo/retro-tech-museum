@@ -14,7 +14,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -52,8 +51,6 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 namespace {
 
 enum class RenderMode { Raster = 0, PathTrace = 1, Split = 2, Cast = 3 };
-
-constexpr double kMotionPreviewHoldSeconds = 0.2;
 
 struct InspectionBackdrop {
     GLuint framebuffer = 0, texture = 0, depth = 0;
@@ -175,7 +172,7 @@ int main(int argc, char** argv) {
     rtm::TracerBaseColorTextures traceTextures;
     rtm::PathTracer tracer;
     tracer.setSettings(initialSettings);
-    rtm::TracerSettings stationarySettings = tracer.settings();
+    rtm::TracerSettings traceSettings = tracer.settings();
     if (!rasterShader.ok() || !rasterRenderer.ok() || !castShader.ok() || !tracer.ok()) return 1;
 
     rtm::Scene scene = testScene ? rtm::makeTracerTestScene() : rtm::makeGallery();
@@ -241,13 +238,11 @@ int main(int argc, char** argv) {
     rtm::Shader backdropShader("fullscreen.vert", "inspect_backdrop.frag");
     bool orbitDragging = false;
     int packedInspection = -1;
-    std::optional<glm::vec3> previousInspectionEye;
     const auto inspectExhibit = [&](int index) {
         const auto& mesh = scene.meshes[scene.instances[index].mesh];
         inspection.open(scene, index, !testScene && mesh.name.rfind("placeholder: ", 0) != 0);
         backdrop.ready = false;
         packedInspection = -1;
-        previousInspectionEye.reset();
         window.setCursorCaptured(false);
         tracer.reset();
     };
@@ -268,7 +263,6 @@ int main(int argc, char** argv) {
     bool f5WasDown = false, fWasDown = false, tWasDown = false, lWasDown = false;
     bool draggingDivider = false;
     double lastTime = glfwGetTime();
-    double motionPreviewUntil = lastTime;
     int frame = 0;
     bool renderOk = true;
     auto reloadShaders = [&] {
@@ -278,17 +272,6 @@ int main(int argc, char** argv) {
         castShader.reload();
         tracer.reload();
     };
-    const auto configureTracer = [&](bool moving, bool transparentBackground) {
-        rtm::TracerSettings settings = stationarySettings;
-        if (moving) {
-            settings.resolutionScale = 0.25f;
-            settings.samplesPerFrame = 1;
-            settings.maxBounces = std::min(settings.maxBounces, 2);
-        }
-        settings.transparentBackground = transparentBackground;
-        tracer.setSettings(settings);
-    };
-
     while (!window.shouldClose()) {
         glfwPollEvents();
         const double now = glfwGetTime();
@@ -365,11 +348,8 @@ int main(int argc, char** argv) {
             mode = mode == RenderMode::Raster ? RenderMode::PathTrace : RenderMode::Raster;
 
         if (inspection.selected < 0 && !closeInspection &&
-            (!io.WantCaptureKeyboard || window.cursorCaptured()) && camera.update(h, dt, window.cursorCaptured())) {
-            motionPreviewUntil = now + kMotionPreviewHoldSeconds;
+            (!io.WantCaptureKeyboard || window.cursorCaptured()) && camera.update(h, dt, window.cursorCaptured()))
             tracer.reset();
-        }
-        const bool useMotionPreview = now < motionPreviewUntil;
         // TODO(아미르): clamp camera.position against the BVH here (collision).
 
         // ---- UI ----
@@ -415,11 +395,10 @@ int main(int argc, char** argv) {
             ImGui::SliderFloat("FOV", &camera.fovY, 30.0f, 100.0f);
             ImGui::SliderFloat("Exposure", &exposure, 0.1f, 4.0f);
             if (mode == RenderMode::PathTrace || mode == RenderMode::Split) {
-                ImGui::SliderFloat("Trace resolution", &stationarySettings.resolutionScale, 0.25f, 1.0f, "%.2f");
-                ImGui::SliderInt("Samples / frame", &stationarySettings.samplesPerFrame, 1, 16);
-                ImGui::SliderInt("Max bounces", &stationarySettings.maxBounces, 1, 16);
-                ImGui::SliderFloat("Indirect clamp (0 off)", &stationarySettings.indirectClamp, 0.0f, 20.0f, "%.1f");
-                if (useMotionPreview) ImGui::TextUnformatted("Motion preview active");
+                ImGui::SliderFloat("Trace resolution", &traceSettings.resolutionScale, 0.25f, 1.0f, "%.2f");
+                ImGui::SliderInt("Samples / frame", &traceSettings.samplesPerFrame, 1, 16);
+                ImGui::SliderInt("Max bounces", &traceSettings.maxBounces, 1, 16);
+                ImGui::SliderFloat("Indirect clamp (0 off)", &traceSettings.indirectClamp, 0.0f, 20.0f, "%.1f");
                 ImGui::Text("%u frames / %u spp (%d x %d)", tracer.frames(), tracer.samples(), tracer.width(), tracer.height());
                 if (ImGui::Button("Reset accumulation")) tracer.reset();
             }
@@ -505,6 +484,10 @@ int main(int argc, char** argv) {
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         const bool split = mode == RenderMode::Split;
         const bool pathTrace = mode == RenderMode::PathTrace || split;
+        if (pathTrace) {
+            traceSettings.transparentBackground = inspection.selected >= 0;
+            tracer.setSettings(traceSettings);
+        }
 
         if (fbw > 0 && fbh > 0 && inspection.selected >= 0) {
             const float aspect = static_cast<float>(fbw) / fbh;
@@ -565,10 +548,6 @@ int main(int argc, char** argv) {
                     packedInspection = inspection.selected;
                     tracer.reset();
                 }
-                if (previousInspectionEye && *previousInspectionEye != eye)
-                    motionPreviewUntil = now + kMotionPreviewHoldSeconds;
-                previousInspectionEye = eye;
-                configureTracer(now < motionPreviewUntil, true);
                 renderOk = tracer.render(inspectionGpuScene, glm::inverse(proj * view), eye, studio, fbw, fbh);
                 if (!renderOk) break;
                 tracer.display(fbw, fbh, exposure, split ? divider : 0.0f);
@@ -591,7 +570,6 @@ int main(int argc, char** argv) {
                     exposure);
             }
             if (pathTrace) {
-                configureTracer(useMotionPreview, false);
                 renderOk = tracer.render(gpuScene, glm::inverse(proj * view), camera.position, lights, extra, fbw, fbh, bulbMaterial);
                 if (!renderOk) break;
                 tracer.display(fbw, fbh, exposure, split ? divider : 0.0f);
