@@ -110,6 +110,49 @@ bool saveScreenshot(const char* path, int w, int h) {
     return saved && meanLuminance >= 0.01;
 }
 
+void clampToGallery(glm::vec3& p, float radius) {
+    p.x = std::clamp(p.x, -rtm::kHallHalfWidth + radius, rtm::kHallHalfWidth - radius);
+    p.y = std::clamp(p.y, radius, rtm::kHallHeight - radius);
+    p.z = std::clamp(p.z, -rtm::kHallHalfLength + radius, rtm::kHallHalfLength - radius);
+}
+
+void resolveCameraCollision(const rtm::Scene& scene, glm::vec3& position, bool fly) {
+    constexpr float kRadius = 0.22f;
+    constexpr float kEyeHeight = 1.6f;
+    constexpr float kBodyHeight = 1.8f;
+    constexpr float kSkin = 0.001f;
+
+    clampToGallery(position, kRadius);
+
+    const float bodyMinY = fly ? position.y - kRadius : position.y - kEyeHeight;
+    const float bodyMaxY = fly ? position.y + kRadius : bodyMinY + kBodyHeight;
+    for (int pass = 0; pass < 2; ++pass) {
+        for (const rtm::Instance& instance : scene.instances) {
+            if (instance.name == "hallway") continue;
+            const rtm::Mesh& mesh = scene.meshes[static_cast<size_t>(instance.mesh)];
+            const rtm::AABB bounds = mesh.bounds.transformed(instance.transform.matrix());
+            if (!bounds.valid() || bodyMaxY <= bounds.min.y || bodyMinY >= bounds.max.y) continue;
+
+            const glm::vec2 minXZ(bounds.min.x - kRadius, bounds.min.z - kRadius);
+            const glm::vec2 maxXZ(bounds.max.x + kRadius, bounds.max.z + kRadius);
+            if (position.x < minXZ.x || position.x > maxXZ.x || position.z < minXZ.y || position.z > maxXZ.y)
+                continue;
+
+            const float pushLeft = position.x - minXZ.x;
+            const float pushRight = maxXZ.x - position.x;
+            const float pushBack = position.z - minXZ.y;
+            const float pushForward = maxXZ.y - position.z;
+            const float pushX = std::min(pushLeft, pushRight);
+            const float pushZ = std::min(pushBack, pushForward);
+            if (pushX < pushZ)
+                position.x += pushLeft < pushRight ? -(pushLeft + kSkin) : (pushRight + kSkin);
+            else
+                position.z += pushBack < pushForward ? -(pushBack + kSkin) : (pushForward + kSkin);
+            clampToGallery(position, kRadius);
+        }
+    }
+}
+
 void drawRaster(const rtm::Scene& scene, const std::vector<rtm::GpuMesh>& meshes, const rtm::Shader& sh) {
     for (const rtm::Instance& inst : scene.instances) {
         const glm::mat4 model = inst.transform.matrix();
@@ -380,10 +423,19 @@ int main(int argc, char** argv) {
         if (pressed(GLFW_KEY_T, tWasDown) && inspection.selected < 0)
             mode = mode == RenderMode::Raster ? RenderMode::PathTrace : RenderMode::Raster;
 
+        const glm::vec3 cameraBeforeUpdate = camera.position;
         if (inspection.selected < 0 && activeLabel < 0 && !closeInspection && !closeLabel &&
-            (!io.WantCaptureKeyboard || window.cursorCaptured()) && camera.update(h, dt, window.cursorCaptured()))
+            (!io.WantCaptureKeyboard || window.cursorCaptured()) && camera.update(h, dt, window.cursorCaptured())) {
+            if (!testScene) {
+                const glm::vec3 wanted = camera.position;
+                camera.position = {cameraBeforeUpdate.x, wanted.y, cameraBeforeUpdate.z};
+                camera.position.x = wanted.x;
+                resolveCameraCollision(scene, camera.position, camera.fly);
+                camera.position.z = wanted.z;
+                resolveCameraCollision(scene, camera.position, camera.fly);
+            }
             tracer.reset();
-        // TODO(아미르): clamp camera.position against the BVH here (collision).
+        }
 
         // ---- UI ----
         if (playingArcade) {
