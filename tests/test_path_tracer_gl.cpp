@@ -142,7 +142,6 @@ int runPathTracerTests() {
     check(textured.r > 0.10f && textured.r < 0.17f && textured.g < 1e-4f,
           "texture-array hook applies the tint to linear sRGB samples before clamping");
     tracer.setBaseColorTextures(0, 0);
-    glDeleteTextures(1, &textureArray);
 
     // Enter + exit interfaces in front of a green emitter test IOR and offsets.
     rtm::Material glass;
@@ -172,6 +171,19 @@ int runPathTracerTests() {
     gpu.upload(scene); tracer.reset();
     tracer.render(gpu, inv, camera, light, 64, 32);
     check(glm::length(average(read(tracer))) < 1e-5f, "opaque material blocks the same emitter");
+    scene.materials[0].baseColorTex = 0;
+    gpu.upload(scene);
+    tracer.setBaseColorTextures(textureArray, 1, 0);
+    tracer.render(gpu, inv, camera, light, 64, 32);
+    check(glm::length(average(read(tracer))) < 1e-5f, "high-opacity texels still block camera rays");
+    const unsigned char cutout[4] = {0,0,0,66};
+    glBindTexture(GL_TEXTURE_2D_ARRAY, textureArray);
+    glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0,0,0, 1,1,1, GL_RGBA, GL_UNSIGNED_BYTE, cutout);
+    tracer.reset();
+    tracer.render(gpu, inv, camera, light, 64, 32);
+    check(glm::length(average(read(tracer)) - green.emission) < 1e-4f,
+          "camera rays reach the mesh behind low-opacity texels");
+    tracer.setBaseColorTextures(0, 0);
 
     light.position = {0,0,2}; light.target = {0,0,3}; light.radius = 0.5f; light.intensity = 4;
     tracer.render(gpu, inv, camera, light, 64,32);
@@ -251,6 +263,19 @@ int runPathTracerTests() {
     std::printf("Convergence MSE: 1 spp %.6g, 16 spp %.6g (reference 200 spp); %d penumbra pixels\n",
                 error1 / soft.size(), error16 / soft.size(), penumbra);
 
+    scene.materials[1].baseColorTex = 0;
+    gpu.upload(scene);
+    light.radius = 0;
+    tracer.setSettings({1.0f,16,1});
+    tracer.setBaseColorTextures(textureArray, 1, 0);
+    tracer.render(gpu, inv, camera, light, 64,32);
+    const auto cutoutLit = read(tracer);
+    const size_t centerPixel = cutoutLit.size() / 2 + tracer.width() / 2;
+    check(hard[centerPixel].r < 1e-5f && cutoutLit[centerPixel].r > 0.01f,
+          "shadow rays pass through low-opacity texels");
+    tracer.setBaseColorTextures(0, 0);
+    glDeleteTextures(1, &textureArray);
+
     // Render the actual gallery and diagnostic meshes through the GPU contract.
     scene = rtm::makeGallery();
     const auto originalFloorTint = scene.materials.front().baseColor;
@@ -259,11 +284,20 @@ int runPathTracerTests() {
     galleryTextures.load(scene);
     galleryTextures.remapMaterials(scene);
     rtm::openTraceLampRims(scene);
-    tracer.setBaseColorTextures(galleryTextures.texture(), galleryTextures.layerCount());
+    tracer.setBaseColorTextures(galleryTextures.texture(), galleryTextures.layerCount(), galleryTextures.firstMaskedLayer());
     gpu.upload(scene); tracer.reset();
     check(galleryTextures.layerCount() >= 6 && scene.materials.front().baseColorTex >= 0 &&
           glm::vec3(gpu.data().materials.front()) == originalFloorTint,
           "real gallery textures upload in compact layers and preserve the material tint");
+    const auto clockFace = std::find_if(scene.materials.begin(), scene.materials.end(),
+        [](const rtm::Material& material) { return material.name == "m00_vintage_telephone_wall_clock"; });
+    const auto clockGlass = std::find_if(scene.materials.begin(), scene.materials.end(),
+        [](const rtm::Material& material) { return material.name == "m01_vintage_telephone_wall_clock_glass"; });
+    check(clockFace != scene.materials.end() && clockGlass != scene.materials.end() &&
+          clockFace->baseColorTex >= 0 && clockFace->baseColorTex < galleryTextures.firstMaskedLayer() &&
+          clockGlass->baseColorTex >= galleryTextures.firstMaskedLayer() &&
+          clockGlass->baseColorTex < galleryTextures.layerCount(),
+          "clock face and glass use distinct opaque and masked layers");
     light = {};
     const glm::vec3 galleryCamera(0,1.6f,6);
     const glm::mat4 galleryInv = glm::inverse(glm::perspective(glm::radians(60.0f), 2.0f, 0.05f, 100.0f) *

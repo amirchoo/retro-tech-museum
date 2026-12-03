@@ -2,6 +2,7 @@
 // Debug ray caster: 1 primary ray + 1 shadow ray per pixel through scene_access.glsl.
 // Proves the GPU scene layout + BVH traversal end to end, and is the starting point
 // for 하직's path tracer (copy the ray setup; replace shading with path tracing).
+#define RTM_ALPHA_TEST
 #include "scene_access.glsl"
 #include "pbr.glsl"
 #include "lighting.glsl"

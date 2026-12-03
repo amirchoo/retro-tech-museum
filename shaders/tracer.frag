@@ -1,4 +1,5 @@
 #version 410 core
+#define RTM_ALPHA_TEST
 #include "scene_access.glsl"
 #include "pbr.glsl"
 #include "tracer_base_color.glsl"

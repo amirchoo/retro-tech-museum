@@ -178,15 +178,17 @@ void PathTracer::setSettings(TracerSettings settings) {
     settings_ = settings;
 }
 
-void PathTracer::setBaseColorTextures(GLuint textureArray, int layers) {
+void PathTracer::setBaseColorTextures(GLuint textureArray, int layers, int firstMaskedLayer) {
     baseColorArray_ = textureArray;
     baseColorLayers_ = textureArray ? std::max(layers, 0) : 0;
+    firstMaskedLayer_ = firstMaskedLayer < 0 ? baseColorLayers_ : std::min(firstMaskedLayer, baseColorLayers_);
     reset();
 }
 
 void PathTracer::bindBaseColorTextures(const Shader& shader) const {
     shader.set("uBaseColorTextures", 2);
     shader.set("uBaseColorLayerCount", baseColorLayers_);
+    shader.set("uFirstMaskedLayer", firstMaskedLayer_);
     GLint active = 0;
     glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
     glActiveTexture(GL_TEXTURE2);

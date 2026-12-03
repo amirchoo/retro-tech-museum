@@ -230,7 +230,7 @@ int main(int argc, char** argv) {
     int arcadeMaterial = -1;
     const auto loadTraceTextures = [&] {
         traceTextures.load(scene);
-        tracer.setBaseColorTextures(traceTextures.texture(), traceTextures.layerCount());
+        tracer.setBaseColorTextures(traceTextures.texture(), traceTextures.layerCount(), traceTextures.firstMaskedLayer());
         const auto bulb = std::find_if(scene.materials.begin(), scene.materials.end(),
             [](const rtm::Material& material) { return material.name == "lamp: bulb"; });
         bulbMaterial = bulb == scene.materials.end() ? -1 : static_cast<int>(bulb - scene.materials.begin());
