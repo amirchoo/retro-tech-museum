@@ -355,7 +355,7 @@ Scene makeGallery() {
     Mesh stand;
     stand.name = "information stand";
     addBox(stand, {-0.13f, 0.0f, -0.10f}, {0.13f, 0.045f, 0.10f}, false, lacquerMat);
-    addBox(stand, {-0.022f, 0.045f, -0.022f}, {0.022f, 0.89f, 0.022f}, false, brassMat);
+    addBox(stand, {-0.022f, 0.045f, -0.022f}, {0.022f, 0.85f, 0.022f}, false, brassMat);
     const size_t plateStart = stand.vertices.size();
     addBox(stand, {-0.16f, 0.80f, -0.025f}, {0.16f, 1.06f, 0.025f}, false, brassMat);
     // Use one full UV rectangle for the paper insert, with a different print per stand.

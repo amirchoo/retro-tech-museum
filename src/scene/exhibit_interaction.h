@@ -85,6 +85,25 @@ struct ExhibitInspection {
         reset();
     }
 
+    void openCard(const Scene& scene, int index) {
+        selected = index;
+        const auto& instance = scene.instances[index];
+        const auto& mesh = scene.meshes[instance.mesh];
+        const auto& paper = mesh.submeshes.back();
+        const auto model = instance.transform.matrix();
+        AABB bounds;
+        for (uint32_t i = 0; i < paper.indexCount; ++i) {
+            const auto& vertex = mesh.vertices[mesh.indices[paper.firstIndex + i]];
+            bounds.grow(glm::vec3(model * glm::vec4(vertex.position, 1.0f)));
+        }
+        center = bounds.center();
+        radius = std::max(0.005f, 0.5f * glm::length(bounds.extent()));
+        const auto normal = instance.transform.rotation * mesh.vertices[mesh.indices[paper.firstIndex]].normal;
+        frontYaw = glm::degrees(std::atan2(normal.x, normal.z));
+        setAngle(0.0f, glm::degrees(std::atan2(normal.y, glm::length(glm::vec2(normal.x, normal.z)))));
+        zoom = 0.83f;
+    }
+
     glm::vec3 eye(float aspect) const {
         const float y = glm::radians(yaw);
         const float p = glm::radians(pitch);

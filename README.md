@@ -56,7 +56,7 @@ museum --smoke-test out.png             # renders 30 frames, saves a screenshot,
 |---|---|
 | Click an exhibit | inspect it (aim with the crosshair while looking around) |
 | Play Neon Relay (arcade cabinet) | play on the cabinet screen and click its buttons below, or use Enter, arrows and Space; Esc leaves |
-| Click a printed exhibit card | read its exhibit label, then choose Inspect object or close the label |
+| Click a printed exhibit card | read the card in close-up; press Esc to return to the gallery |
 | Click empty space | capture mouse (look around) |
 | Inspect mode | drag to orbit, scroll to zoom, or use the angle presets and auto-spin |
 | Esc in inspect mode | return to the gallery |
