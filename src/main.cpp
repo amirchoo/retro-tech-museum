@@ -231,6 +231,7 @@ int main(int argc, char** argv) {
     const auto loadTraceTextures = [&] {
         traceTextures.load(scene);
         tracer.setBaseColorTextures(traceTextures.texture(), traceTextures.layerCount(), traceTextures.firstMaskedLayer());
+        tracer.setNormalTextures(traceTextures.normalTexture(), traceTextures.normalLayerCount());
         const auto bulb = std::find_if(scene.materials.begin(), scene.materials.end(),
             [](const rtm::Material& material) { return material.name == "lamp: bulb"; });
         bulbMaterial = bulb == scene.materials.end() ? -1 : static_cast<int>(bulb - scene.materials.begin());

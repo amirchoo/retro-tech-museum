@@ -143,6 +143,37 @@ int runPathTracerTests() {
           "texture-array hook applies the tint to linear sRGB samples before clamping");
     tracer.setBaseColorTextures(0, 0);
 
+    scene = {};
+    rtm::Material normalMaterial;
+    normalMaterial.normalTex = 0;
+    scene.materials.push_back(normalMaterial);
+    rtm::Mesh normalPlane = plane(0, 0);
+    for (rtm::Vertex& vertex : normalPlane.vertices)
+        vertex.uv = glm::vec2(vertex.position) / 40.0f + 0.5f;
+    append(scene, std::move(normalPlane));
+    gpu.upload(scene);
+    rtm::SpotLight normalLamp;
+    normalLamp.position = {2,0,1}; normalLamp.target = {0,0,0};
+    normalLamp.radius = 0; normalLamp.intensity = 5; normalLamp.ambient = 0;
+    tracer.setSettings({0.5f, 16, 1});
+    tracer.render(gpu, inv, camera, normalLamp, 64, 32);
+    const auto flat = read(tracer);
+    const size_t normalCenter = flat.size() / 2 + tracer.width() / 2;
+    GLuint normalArray = 0;
+    glGenTextures(1, &normalArray);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, normalArray);
+    const unsigned char tilt[4] = {230,128,204,255};
+    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGB8, 1,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,tilt);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    tracer.setNormalTextures(normalArray, 1);
+    tracer.render(gpu, inv, camera, normalLamp, 64, 32);
+    check(flat[normalCenter].r > 0.01f && read(tracer)[normalCenter].r > 1.5f * flat[normalCenter].r,
+          "tangent-space normal texels change direct lighting on the same mesh");
+    tracer.setNormalTextures(0, 0);
+    glDeleteTextures(1, &normalArray);
+    tracer.setSettings({0.5f,16,4});
+
     // Enter + exit interfaces in front of a green emitter test IOR and offsets.
     rtm::Material glass;
     glass.baseColor = glm::vec3(1); glass.transmission = 1; glass.ior = 1.5f;
@@ -285,6 +316,7 @@ int runPathTracerTests() {
     galleryTextures.remapMaterials(scene);
     rtm::openTraceLampRims(scene);
     tracer.setBaseColorTextures(galleryTextures.texture(), galleryTextures.layerCount(), galleryTextures.firstMaskedLayer());
+    tracer.setNormalTextures(galleryTextures.normalTexture(), galleryTextures.normalLayerCount());
     gpu.upload(scene); tracer.reset();
     check(galleryTextures.layerCount() >= 6 && scene.materials.front().baseColorTex >= 0 &&
           glm::vec3(gpu.data().materials.front()) == originalFloorTint,
@@ -298,6 +330,11 @@ int runPathTracerTests() {
           clockGlass->baseColorTex >= galleryTextures.firstMaskedLayer() &&
           clockGlass->baseColorTex < galleryTextures.layerCount(),
           "clock face and glass use distinct opaque and masked layers");
+    const auto tvMaterial = std::find_if(scene.materials.begin(), scene.materials.end(),
+        [](const rtm::Material& material) { return material.name == "m00_Television_01"; });
+    check(tvMaterial != scene.materials.end() && tvMaterial->normalTex >= 0 &&
+          tvMaterial->normalTex < galleryTextures.normalLayerCount(),
+          "the gallery uploads the CRT television's normal map");
     light = {};
     const glm::vec3 galleryCamera(0,1.6f,6);
     const glm::mat4 galleryInv = glm::inverse(glm::perspective(glm::radians(60.0f), 2.0f, 0.05f, 100.0f) *
@@ -306,6 +343,7 @@ int runPathTracerTests() {
     tracer.render(gpu, galleryInv, galleryCamera, galleryLights, nullptr, 64, 32);
     check(finite(read(tracer)) && glm::length(average(read(tracer))) > 0.02f, "textured multi-light gallery renders finite, nonblack paths");
     tracer.setBaseColorTextures(0, 0);
+    tracer.setNormalTextures(0, 0);
     scene = rtm::makeTracerTestScene();
     gpu.upload(scene); tracer.reset();
     tracer.render(gpu, galleryInv, galleryCamera, light, 64, 32);

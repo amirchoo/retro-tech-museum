@@ -15,7 +15,7 @@ namespace {
 // Render passes preserve caller state, including separate read/draw targets.
 struct PassState {
     GLint draw = 0, read = 0, viewport[4]{}, program = 0, vao = 0, active = 0;
-    GLint texture0 = 0, array2 = 0, texture7 = 0;
+    GLint texture0 = 0, array2 = 0, array3 = 0, texture7 = 0;
     GLint blendSrcRgb = 0, blendDstRgb = 0, blendSrcAlpha = 0, blendDstAlpha = 0;
     GLint blendEquationRgb = 0, blendEquationAlpha = 0;
     GLboolean depth = glIsEnabled(GL_DEPTH_TEST);
@@ -34,6 +34,8 @@ struct PassState {
         glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture0);
         glActiveTexture(GL_TEXTURE2);
         glGetIntegerv(GL_TEXTURE_BINDING_2D_ARRAY, &array2);
+        glActiveTexture(GL_TEXTURE3);
+        glGetIntegerv(GL_TEXTURE_BINDING_2D_ARRAY, &array3);
         glActiveTexture(GL_TEXTURE7);
         glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture7);
         glDisable(GL_DEPTH_TEST);
@@ -62,6 +64,8 @@ struct PassState {
         glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(texture0));
         glActiveTexture(GL_TEXTURE2);
         glBindTexture(GL_TEXTURE_2D_ARRAY, static_cast<GLuint>(array2));
+        glActiveTexture(GL_TEXTURE3);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, static_cast<GLuint>(array3));
         glActiveTexture(GL_TEXTURE7);
         glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(texture7));
         glActiveTexture(static_cast<GLenum>(active));
@@ -196,6 +200,12 @@ void PathTracer::bindBaseColorTextures(const Shader& shader) const {
     glActiveTexture(static_cast<GLenum>(active));
 }
 
+void PathTracer::setNormalTextures(GLuint textureArray, int layers) {
+    normalArray_ = textureArray;
+    normalLayers_ = textureArray ? std::max(layers, 0) : 0;
+    reset();
+}
+
 bool PathTracer::resize(int framebufferWidth, int framebufferHeight) {
     GLint maxSize = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxSize);
@@ -284,6 +294,10 @@ bool PathTracer::render(const GpuScene& scene, const glm::mat4& invViewProj, con
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, textures_[read_]);
     bindBaseColorTextures(trace_);
+    trace_.set("uNormalTextures", 3);
+    trace_.set("uNormalLayerCount", normalLayers_);
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, normalLayers_ > 0 ? normalArray_ : whiteArray_);
     glBindVertexArray(vao_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     read_ = write;

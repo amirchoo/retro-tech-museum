@@ -39,9 +39,33 @@ bool resizeImage(const Scene& scene, int index, bool srgb, unsigned char* pixels
     std::fprintf(stderr, "[tracer] cannot resize texture: %s\n", path.c_str());
     return false;
 }
+
+GLuint uploadArray(const std::vector<unsigned char>& pixels, int layers, GLint format) {
+    if (layers == 0) return 0;
+    GLuint texture = 0;
+    GLint previous = 0, uploadedLayers = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D_ARRAY, &previous);
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, texture);
+    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, format, kLayerSize, kLayerSize,
+                 layers, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glGetTexLevelParameteriv(GL_TEXTURE_2D_ARRAY, 0, GL_TEXTURE_DEPTH, &uploadedLayers);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, static_cast<GLuint>(previous));
+    if (uploadedLayers == layers) return texture;
+    std::fprintf(stderr, "[tracer] could not upload texture array\n");
+    glDeleteTextures(1, &texture);
+    return 0;
+}
 }  // namespace
 
-TracerBaseColorTextures::~TracerBaseColorTextures() { glDeleteTextures(1, &texture_); }
+TracerBaseColorTextures::~TracerBaseColorTextures() {
+    glDeleteTextures(1, &texture_);
+    glDeleteTextures(1, &normalTexture_);
+}
 
 void TracerBaseColorTextures::load(const Scene& scene) {
     using LayerSources = std::pair<int, int>;
@@ -84,30 +108,8 @@ void TracerBaseColorTextures::load(const Scene& scene) {
             layer = layers++;
         }
     }
-    stbi_set_flip_vertically_on_load(0);
-
-    GLuint replacement = 0;
-    if (layers > 0) {
-        GLint previous = 0, uploadedLayers = 0;
-        glGetIntegerv(GL_TEXTURE_BINDING_2D_ARRAY, &previous);
-        glGenTextures(1, &replacement);
-        glBindTexture(GL_TEXTURE_2D_ARRAY, replacement);
-        glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_SRGB8_ALPHA8, kLayerSize, kLayerSize,
-                     layers, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT);
-        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_REPEAT);
-        glGetTexLevelParameteriv(GL_TEXTURE_2D_ARRAY, 0, GL_TEXTURE_DEPTH, &uploadedLayers);
-        glBindTexture(GL_TEXTURE_2D_ARRAY, static_cast<GLuint>(previous));
-        if (uploadedLayers != layers) {
-            std::fprintf(stderr, "[tracer] could not upload base-colour texture array\n");
-            glDeleteTextures(1, &replacement);
-            replacement = 0;
-            layers = 0;
-        }
-    }
-
+    const GLuint replacement = uploadArray(pixels, layers, GL_SRGB8_ALPHA8);
+    if (!replacement) layers = 0;
     glDeleteTextures(1, &texture_);
     texture_ = replacement;
     layerCount_ = layers;
@@ -121,13 +123,48 @@ void TracerBaseColorTextures::load(const Scene& scene) {
         std::printf("[tracer] loaded %d base-colour layers (%d with opacity masks, %dx%d)\n",
                     layers, layers - firstMaskedLayer_, kLayerSize, kLayerSize);
     }
+    loadNormals(scene, maxLayers, pixels);
+    stbi_set_flip_vertically_on_load(0);
+}
+
+void TracerBaseColorTextures::loadNormals(const Scene& scene, int maxLayers, std::vector<unsigned char>& pixels) {
+    std::map<int, int> layersByPath;
+    for (const Material& material : scene.materials) {
+        const int path = validPath(scene, material.normalTex);
+        if (path >= 0) layersByPath.emplace(path, -1);
+    }
+
+    pixels.clear();
+    int layers = 0;
+    for (auto& [path, layer] : layersByPath) {
+        if (layers == maxLayers) {
+            std::fprintf(stderr, "[tracer] normal texture array reached its %d-layer GPU limit\n", maxLayers);
+            break;
+        }
+        const size_t start = pixels.size();
+        pixels.resize(start + kLayerBytes);
+        if (resizeImage(scene, path, false, pixels.data() + start)) layer = layers++;
+        else pixels.resize(start);
+    }
+
+    const GLuint replacement = uploadArray(pixels, layers, GL_RGB8);
+    glDeleteTextures(1, &normalTexture_);
+    normalTexture_ = replacement;
+    normalLayerCount_ = replacement ? layers : 0;
+    normalsByMaterial_.assign(scene.materials.size(), -1);
+    if (normalLayerCount_ == 0) return;
+    for (size_t i = 0; i < scene.materials.size(); ++i) {
+        const auto layer = layersByPath.find(scene.materials[i].normalTex);
+        if (layer != layersByPath.end()) normalsByMaterial_[i] = layer->second;
+    }
+    std::printf("[tracer] loaded %d normal-map layers (%dx%d)\n", normalLayerCount_, kLayerSize, kLayerSize);
 }
 
 void TracerBaseColorTextures::remapMaterials(Scene& traceScene) const {
     for (size_t i = 0; i < traceScene.materials.size(); ++i) {
         Material& material = traceScene.materials[i];
         material.baseColorTex = i < layersByMaterial_.size() ? layersByMaterial_[i] : -1;
-        material.normalTex = -1;
+        material.normalTex = i < normalsByMaterial_.size() ? normalsByMaterial_[i] : -1;
     }
     // Indices in this copy now refer to array layers. packScene sees no file paths
     // to pre-tint with their average colours, so the original material tint is kept.
