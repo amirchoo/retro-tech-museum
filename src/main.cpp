@@ -252,9 +252,11 @@ int main(int argc, char** argv) {
             for (const auto& instance : scene.instances) {
                 if (!instance.exhibit) continue;
                 const auto& mesh = scene.meshes[instance.mesh];
-                if (instance.name != "Arcade cabinet" && mesh.name.rfind("placeholder: ", 0) != 0) {
-                    traceScene.meshes[instance.mesh] = rtm::decimate(mesh, traceMeshRatio);
-                }
+                // Simplification can distort screen reflections and hide the clock dial.
+                const bool needsOriginalMesh = instance.name == "Arcade cabinet" || instance.name == "CRT television" ||
+                                               instance.name == "Telephone wall clock";
+                if (needsOriginalMesh || mesh.name.rfind("placeholder: ", 0) == 0) continue;
+                traceScene.meshes[instance.mesh] = rtm::decimate(mesh, traceMeshRatio);
             }
         }
         traceTextures.remapMaterials(traceScene);
