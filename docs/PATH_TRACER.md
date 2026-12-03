@@ -122,8 +122,8 @@ application passed its path-tracing screenshot smoke test without GL errors.
   Small bright meshes and difficult specular paths can remain noisy. The
   default indirect clamp suppresses fireflies at the cost of some lost bright
   indirect energy; set it to 0 for unclamped reference renders.
-- Base-color texture consumption is ready. Normal maps/metal-roughness texture
-  integration depend on the loader and shared format work.
+- The tracer samples base-color maps, opacity masks, and tangent-space normal maps.
+  Metallic and roughness use the material's scalar values.
 - Split-screen compares the same full-camera image on both sides; moving the
   divider or changing exposure does not restart the tracer.
 

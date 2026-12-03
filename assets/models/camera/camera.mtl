@@ -12,11 +12,11 @@ norm Camera_01_body_nor_gl.png
 
 newmtl m01_Camera_01_lens
 Kd 0.8 0.8 0.8
-Pr 0
+Pr 0.16
 Pm 0
 Ni 1.45
 Ke 0 0 0
-Tr 1
+Tr 0.65
 
 newmtl m02_Camera_01_lens_body
 Kd 1 1 1

@@ -84,6 +84,10 @@ vec3 rtmSafeInv(vec3 d) {
     return 1.0 / vec3(abs(d.x) > eps ? d.x : eps, abs(d.y) > eps ? d.y : eps, abs(d.z) > eps ? d.z : eps);
 }
 
+#ifdef RTM_ALPHA_TEST
+bool rtmTriangleIsOpaque(vec4 triangle, vec2 bary);
+#endif
+
 // Traverses one mesh BLAS with an OBJECT-space ray. Updates hit if closer. Returns true on any hit.
 bool rtmTraverseBlas(vec3 o, vec3 d, int root, int instance, bool anyHit, inout RtmHit hit) {
     vec3 invD = rtmSafeInv(d);
@@ -106,6 +110,10 @@ bool rtmTraverseBlas(vec3 o, vec3 d, int root, int instance, bool anyHit, inout 
                 vec3 p2 = rtmFetch(uVertPos, int(tri.z)).xyz;
                 float t; vec2 bc;
                 if (rtmIntersectTri(o, d, p0, p1, p2, hit.t, t, bc)) {
+#ifdef RTM_ALPHA_TEST
+                    // A cutout neither shortens the closest hit nor stops a shadow ray.
+                    if (!rtmTriangleIsOpaque(tri, bc)) continue;
+#endif
                     hit.t = t; hit.tri = i; hit.instance = instance; hit.bary = bc;
                     found = true;
                     if (anyHit) return true;

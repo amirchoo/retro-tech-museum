@@ -36,9 +36,10 @@ public:
     const TracerSettings& settings() const { return settings_; }
 
     // Loader supplies an sRGB texture array; ownership stays with the loader.
-    // Layer indices correspond to RtmMaterial.baseColorTex. 0 disables textures.
-    void setBaseColorTextures(GLuint textureArray, int layers);
+    // RtmMaterial.baseColorTex indexes the array. Masked layers store coverage in alpha.
+    void setBaseColorTextures(GLuint textureArray, int layers, int firstMaskedLayer = -1);
     void bindBaseColorTextures(const Shader& shader) const;
+    void setNormalTextures(GLuint textureArray, int layers);
 
     bool render(const GpuScene& scene, const glm::mat4& invViewProj, const glm::vec3& camera,
                 const SpotLight& light, int framebufferWidth, int framebufferHeight);
@@ -67,6 +68,9 @@ private:
     GLuint whiteArray_ = 0;
     GLuint baseColorArray_ = 0;
     int baseColorLayers_ = 0;
+    int firstMaskedLayer_ = 0;
+    GLuint normalArray_ = 0;
+    int normalLayers_ = 0;
     int width_ = 0, height_ = 0;
     int framebufferWidth_ = 0, framebufferHeight_ = 0;
     int read_ = 0;
