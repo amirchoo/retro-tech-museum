@@ -341,6 +341,7 @@ int main(int argc, char** argv) {
         const double now = glfwGetTime();
         const float dt = static_cast<float>(now - lastTime);
         lastTime = now;
+        bool viewMovingThisFrame = false;
 
         ImGui_ImplOpenGL3_NewFrame();
         ImGui_ImplGlfw_NewFrame();
@@ -378,12 +379,16 @@ int main(int argc, char** argv) {
                 inspection.yaw += io.MouseDelta.x * 0.35f;
                 inspection.pitch = std::clamp(inspection.pitch + io.MouseDelta.y * 0.35f, -85.0f, 85.0f);
                 inspection.autoSpin = false;
+                viewMovingThisFrame = true;
             }
             if (!io.WantCaptureMouse && io.MouseWheel != 0.0f) {
                 inspection.zoom = std::clamp(inspection.zoom * std::pow(0.85f, io.MouseWheel), 0.60f, 2.5f);
+                viewMovingThisFrame = true;
             }
-            if (inspection.autoSpin) inspection.yaw = std::remainder(
-                inspection.yaw + 35.0f * std::min(dt, 0.1f), 360.0f);
+            if (inspection.autoSpin) {
+                inspection.yaw = std::remainder(inspection.yaw + 35.0f * std::min(dt, 0.1f), 360.0f);
+                viewMovingThisFrame = true;
+            }
         } else {
             orbitDragging = false;
             const bool captured = window.cursorCaptured();
@@ -428,6 +433,7 @@ int main(int argc, char** argv) {
         const glm::vec3 cameraBeforeUpdate = camera.position;
         if (inspection.selected < 0 && !closeInspection &&
             (!io.WantCaptureKeyboard || window.cursorCaptured()) && camera.update(h, dt, window.cursorCaptured())) {
+            viewMovingThisFrame = true;
             if (!testScene) {
                 const glm::vec3 wanted = camera.position;
                 camera.position = {cameraBeforeUpdate.x, wanted.y, cameraBeforeUpdate.z};
@@ -683,7 +689,8 @@ int main(int argc, char** argv) {
                     tracer.reset();
                 }
                 renderOk = tracer.render(inspectionGpuScene, glm::inverse(proj * view), eye,
-                                         {studio}, nullptr, fbw, fbh, -1, arcadeScreen, arcadeMaterial);
+                                         {studio}, nullptr, fbw, fbh, -1, arcadeScreen, arcadeMaterial,
+                                         viewMovingThisFrame);
                 if (!renderOk) break;
                 tracer.display(fbw, fbh, exposure, split ? divider : 0.0f);
             }
@@ -709,7 +716,7 @@ int main(int argc, char** argv) {
             }
             if (pathTrace) {
                 renderOk = tracer.render(gpuScene, glm::inverse(proj * view), camera.position, lights, extra, fbw, fbh,
-                                         bulbMaterial, arcadeScreen, arcadeMaterial);
+                                         bulbMaterial, arcadeScreen, arcadeMaterial, viewMovingThisFrame);
                 if (!renderOk) break;
                 tracer.display(fbw, fbh, exposure, split ? divider : 0.0f);
             } else if (mode == RenderMode::Cast) {

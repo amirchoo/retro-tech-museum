@@ -42,11 +42,11 @@ public:
     void setNormalTextures(GLuint textureArray, int layers);
 
     bool render(const GpuScene& scene, const glm::mat4& invViewProj, const glm::vec3& camera,
-                const SpotLight& light, int framebufferWidth, int framebufferHeight);
+                const SpotLight& light, int framebufferWidth, int framebufferHeight, bool moving = false);
     bool render(const GpuScene& scene, const glm::mat4& invViewProj, const glm::vec3& camera,
                 const std::vector<SpotLight>& lights, const SpotLight* flashlight,
                 int framebufferWidth, int framebufferHeight, int bulbMaterial = -1,
-                GLuint arcadeScreen = 0, int arcadeMaterial = -1);
+                GLuint arcadeScreen = 0, int arcadeMaterial = -1, bool moving = false);
     void display(int framebufferWidth, int framebufferHeight, float exposure = 1.0f,
                  float divider = 0.0f) const;
 
@@ -81,6 +81,7 @@ private:
     std::vector<SpotLight> lastLights_;
     std::optional<SpotLight> lastFlashlight_;
     int lastBulbMaterial_ = -1;
+    bool lastMoving_ = false;
 };
 
 }  // namespace rtm

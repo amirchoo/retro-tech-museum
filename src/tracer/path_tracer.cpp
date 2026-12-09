@@ -245,21 +245,24 @@ bool PathTracer::resize(int framebufferWidth, int framebufferHeight) {
 }
 
 bool PathTracer::render(const GpuScene& scene, const glm::mat4& invViewProj, const glm::vec3& camera,
-                        const SpotLight& light, int framebufferWidth, int framebufferHeight) {
-    return render(scene, invViewProj, camera, std::vector<SpotLight>{light}, nullptr, framebufferWidth, framebufferHeight);
+                        const SpotLight& light, int framebufferWidth, int framebufferHeight, bool moving) {
+    return render(scene, invViewProj, camera, std::vector<SpotLight>{light}, nullptr, framebufferWidth, framebufferHeight,
+                  -1, 0, -1, moving);
 }
 
 bool PathTracer::render(const GpuScene& scene, const glm::mat4& invViewProj, const glm::vec3& camera,
                         const std::vector<SpotLight>& lights, const SpotLight* flashlight,
                         int framebufferWidth, int framebufferHeight, int bulbMaterial,
-                        GLuint arcadeScreen, int arcadeMaterial) {
+                        GLuint arcadeScreen, int arcadeMaterial, bool moving) {
     if (framebufferWidth <= 0 || framebufferHeight <= 0) { reset(); return true; }
     if (!ok() || !resize(framebufferWidth, framebufferHeight)) return false;
     const auto extra = flashlight ? std::optional<SpotLight>{*flashlight} : std::nullopt;
-    if (lastLights_ != lights || !(lastFlashlight_ == extra) || lastBulbMaterial_ != bulbMaterial) {
+    if (lastLights_ != lights || !(lastFlashlight_ == extra) || lastBulbMaterial_ != bulbMaterial ||
+        lastMoving_ != moving) {
         lastLights_ = lights;
         lastFlashlight_ = extra;
         lastBulbMaterial_ = bulbMaterial;
+        lastMoving_ = moving;
         reset();
     }
     if (!haveView_ || lastInvViewProj_ != invViewProj || lastCamera_ != camera) reset();
@@ -268,7 +271,8 @@ bool PathTracer::render(const GpuScene& scene, const glm::mat4& invViewProj, con
     haveView_ = true;
 
     // Stop before float sample weights lose integer precision; UI can reset.
-    if (samples_ + static_cast<uint32_t>(settings_.samplesPerFrame) > (1u << 24)) return true;
+    const int samplesPerFrame = moving ? 1 : settings_.samplesPerFrame;
+    if (samples_ + static_cast<uint32_t>(samplesPerFrame) > (1u << 24)) return true;
     PassState state;
     const int write = 1 - read_;
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbos_[write]);
@@ -287,8 +291,9 @@ bool PathTracer::render(const GpuScene& scene, const glm::mat4& invViewProj, con
     trace_.set("uResolution", glm::vec2(width_, height_));
     trace_.set("uPreviousSamples", static_cast<int>(samples_));
     trace_.set("uFrame", static_cast<int>(frames_));
-    trace_.set("uSamplesPerFrame", settings_.samplesPerFrame);
+    trace_.set("uSamplesPerFrame", samplesPerFrame);
     trace_.set("uMaxBounces", settings_.maxBounces);
+    trace_.set("uIsMoving", moving ? 1 : 0);
     trace_.set("uIndirectClamp", settings_.indirectClamp);
     trace_.set("uPrevious", 0);
     glActiveTexture(GL_TEXTURE0);
@@ -302,7 +307,7 @@ bool PathTracer::render(const GpuScene& scene, const glm::mat4& invViewProj, con
     glDrawArrays(GL_TRIANGLES, 0, 3);
     read_ = write;
     ++frames_;
-    samples_ += static_cast<uint32_t>(settings_.samplesPerFrame);
+    samples_ += static_cast<uint32_t>(samplesPerFrame);
     GL_CHECK("PathTracer::render");
     return true;
 }

@@ -27,6 +27,7 @@ uniform int uPreviousSamples;
 uniform int uFrame;
 uniform int uSamplesPerFrame;
 uniform int uMaxBounces;
+uniform bool uIsMoving;
 uniform float uIndirectClamp;
 
 uint rngState;
@@ -127,6 +128,33 @@ int intersectLights(vec3 origin, vec3 direction, inout float distance) {
 vec3 directLight(RtmSurface s, RtmMaterial m, vec3 v, bool useMis) {
     float opaqueWeight = 1.0 - m.transmission;
     if (opaqueWeight <= 0.0 || uLightCount == 0) return vec3(0);
+    if (uIsMoving) {
+        vec3 direct = vec3(0);
+        for (int light = 0; light < RTM_MAX_TRACE_LIGHTS; ++light) {
+            if (light >= uLightCount) break;
+            vec4 positionRadius = uLightPosRadius[light];
+            vec3 lightDir = uLightDirCosInner[light].xyz;
+            vec3 lightColor = uLightColorCosOuter[light].rgb;
+            if (dot(lightColor, vec3(1)) <= 0.0) continue;
+
+            vec3 delta = positionRadius.xyz - s.position;
+            float distance2 = dot(delta, delta);
+            if (distance2 <= 1e-8) continue;
+            float distance = sqrt(distance2);
+            vec3 l = delta / distance;
+            float noL = dot(s.normal, l);
+            float cosLight = dot(lightDir, -l);
+            if (noL <= 0.0 || dot(s.geomNormal, l) <= 0.0 || cosLight <= 0.0) continue;
+            float cone = lightCone(light, cosLight);
+            if (cone <= 0.0) continue;
+
+            RtmHit blocker = rtmIntersectScene(offsetOrigin(s, l), l, distance - 1e-4, true);
+            if (blocker.tri >= 0) continue;
+            vec3 f = opaqueWeight * evaluatePbr(m.baseColor, m.metallic, m.roughness, s.normal, v, l);
+            direct += f * noL * lightColor * cone * cosLight / distance2;
+        }
+        return direct;
+    }
     int light = uLightCount == 1 ? 0 : int(randomFloat() * float(uLightCount));
     vec4 positionRadius = uLightPosRadius[light];
     vec3 lightDir = uLightDirCosInner[light].xyz;
@@ -174,9 +202,10 @@ vec3 tracePath(vec3 origin, vec3 direction, out float coverage) {
     float previousPdf = 0.0;
     bool previousDelta = true;
     vec3 previousPosition = origin;
+    int maxBounces = uIsMoving ? min(uMaxBounces, 1) : uMaxBounces;
 
     for (int bounce = 0; bounce < 16; ++bounce) {
-        if (bounce >= uMaxBounces) break;
+        if (bounce >= maxBounces) break;
         RtmHit hit = rtmIntersectScene(origin, direction, RTM_INF, false);
         float lightDistance = hit.t;
         int light = intersectLights(origin, direction, lightDistance);
@@ -217,8 +246,8 @@ vec3 tracePath(vec3 origin, vec3 direction, out float coverage) {
         if (s.material != uBulbMaterial || previousDelta)
             radiance += limitIndirect(throughput * max(m.emission, vec3(0)), bounce);
         // The final vertex has no continuation sample, so NEE has weight 1.
-        radiance += limitIndirect(throughput * directLight(s, m, v, bounce + 1 < uMaxBounces), bounce);
-        if (bounce + 1 >= uMaxBounces) break;
+        radiance += limitIndirect(throughput * directLight(s, m, v, bounce + 1 < maxBounces), bounce);
+        if (bounce + 1 >= maxBounces) break;
 
         vec3 nextDirection;
         previousPosition = s.position;
@@ -272,11 +301,12 @@ void main() {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     uint pixelIndex = uint(pixel.x) + uint(pixel.y) * uint(uResolution.x);
     vec4 sum = vec4(0);
+    int samplesPerFrame = uIsMoving ? 1 : uSamplesPerFrame;
     for (int sampleIndex = 0; sampleIndex < 16; ++sampleIndex) {
-        if (sampleIndex >= uSamplesPerFrame) break;
+        if (sampleIndex >= samplesPerFrame) break;
         rngState = pixelIndex * 1973u ^ uint(uPreviousSamples + sampleIndex) * 9277u ^ uint(uFrame) * 26699u ^ 0x68bc21ebu;
         pcg(rngState);
-        vec2 jitter = vec2(randomFloat(), randomFloat());
+        vec2 jitter = uIsMoving ? vec2(0.5) : vec2(randomFloat(), randomFloat());
         vec2 uv = (vec2(pixel) + jitter) / uResolution;
         vec4 farPoint = uInvViewProj * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
         vec3 direction = normalize(farPoint.xyz / farPoint.w - uCameraPos);
@@ -286,6 +316,6 @@ void main() {
     }
     vec4 previous = uPreviousSamples > 0 ? texelFetch(uPrevious, pixel, 0) : vec4(0);
     if (any(isnan(previous)) || any(isinf(previous))) previous = vec4(0);
-    float total = float(uPreviousSamples + uSamplesPerFrame);
-    fragColor = previous + (sum - previous * float(uSamplesPerFrame)) / total;
+    float total = float(uPreviousSamples + samplesPerFrame);
+    fragColor = previous + (sum - previous * float(samplesPerFrame)) / total;
 }
